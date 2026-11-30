@@ -1,8 +1,38 @@
 package proc
 
 import (
+	"encoding/binary"
 	"testing"
+
+	"github.com/go-delve/delve/pkg/dwarf/frame"
 )
+
+func TestDefCFAExpressionValue(t *testing.T) {
+	const sp = 0x1000
+	fde := frame.FrameDescriptionEntry{
+		CIE: &frame.CommonInformationEntry{},
+		// DW_OP_breg7 (RSP) + 16 computes the CFA itself.
+		Instructions: []byte{frame.DW_CFA_def_cfa_expression, 2, 0x77, 16},
+	}
+	ctx, err := fde.EstablishFrame(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem := &compositeMemory{base: sp + 16, data: make([]byte, 8)}
+	binary.LittleEndian.PutUint64(mem.data, 0xdeadbeef)
+	it := stackIterator{
+		bi:   &BinaryInfo{Arch: AMD64Arch("linux")},
+		regs: amd64AddrAndStackRegsToDwarfRegisters(0, 0, sp, 0, 0),
+		mem:  mem,
+	}
+	cfa, err := it.executeFrameRegRule(0, ctx.CFA, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfa.Uint64Val != sp+16 {
+		t.Errorf("CFA = %#x, want %#x", cfa.Uint64Val, sp+16)
+	}
+}
 
 func TestAlignAddr(t *testing.T) {
 	c := func(align, in, tgt int64) {

@@ -407,7 +407,8 @@ func defcfaexpression(frame *FrameContext) {
 	)
 
 	frame.CFA.Expression = expr
-	frame.CFA.Rule = RuleExpression
+	// The expression computes the CFA itself (DWARF 5, section 6.4.2).
+	frame.CFA.Rule = RuleValExpression
 }
 
 func expression(frame *FrameContext) {
