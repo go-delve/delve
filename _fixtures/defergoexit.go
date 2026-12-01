@@ -41,6 +41,21 @@ func goexitClosure(wg *sync.WaitGroup) {
 	failNow()
 }
 
+func callSample() {
+	sampleFunction()
+}
+
+func goexitInnerHelper() {
+	defer callSample()
+	runtime.Goexit()
+}
+
+func goexitNestedHelper(wg *sync.WaitGroup) {
+	defer wg.Done()
+	defer sampleFunction()
+	goexitInnerHelper()
+}
+
 func main() {
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -51,5 +66,8 @@ func main() {
 	wg.Wait()
 	wg.Add(1)
 	go goexitClosure(&wg)
+	wg.Wait()
+	wg.Add(1)
+	go goexitNestedHelper(&wg)
 	wg.Wait()
 }

@@ -282,6 +282,24 @@ func TestNextGoexitDeferredCall(t *testing.T) {
 				assertFunctionName(p, t, "main.goexitClosure.func1", "Next()")
 			}}})
 	})
+	t.Run("helperCalledByOtherDefer", func(t *testing.T) {
+		// Next should not mistake a normal call from another deferred function
+		// for a deferred call invoked by runtime.Goexit.
+		testseq2(t, "defergoexit", "", []seqTest{
+			{contContinue, 56},
+			{contNext, func(p *proc.Target) {
+				assertFunctionName(p, t, "main.sampleFunction", "Next()")
+				frames, err := proc.ThreadStacktrace(p, p.CurrentThread(), 2)
+				assertNoError(err, t, "ThreadStacktrace")
+				if len(frames) < 2 || frames[1].Current.Fn == nil || frames[1].Current.Fn.Name != "runtime.Goexit" {
+					var caller string
+					if len(frames) >= 2 && frames[1].Current.Fn != nil {
+						caller = frames[1].Current.Fn.Name
+					}
+					t.Fatalf("stopped in sampleFunction with caller %q, want runtime.Goexit", caller)
+				}
+			}}})
+	})
 }
 
 func TestStepOutGoexitDeferredCall(t *testing.T) {
@@ -476,6 +494,18 @@ func TestBackwardStepOutGeneral(t *testing.T) {
 		{contNext, 14},
 		{contReverseStepout, 34},
 		{contReverseStepout, 39},
+	})
+}
+
+func TestBackwardStepOutGoexitCleanupHelper(t *testing.T) {
+	if testBackend != "rr" {
+		t.Skip("Reverse stepping test needs rr")
+	}
+	// Goexit invokes cleanup as a defer, but cleanup calls helper normally.
+	testseq2(t, "goexithelper", "", []seqTest{
+		{contContinue, 8},                          // inside helper
+		{contReverseStepout, "goexithelper.go:12"}, // helper() in cleanup
+		{contReverseStepout, "goexithelper.go:20"}, // runtime.Goexit() in goroutine
 	})
 }
 
