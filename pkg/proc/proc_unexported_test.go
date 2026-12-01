@@ -96,3 +96,98 @@ func TestConvertInt(t *testing.T) {
 		}
 	}
 }
+
+func TestIsPanicOrGoexitCall(t *testing.T) {
+	mkFrames := func(names ...string) []Stackframe {
+		frames := make([]Stackframe, len(names))
+		for i, name := range names {
+			if name != "" {
+				frames[i].Current.Fn = &Function{Name: name}
+			}
+		}
+		return frames
+	}
+
+	testCases := []struct {
+		name      string
+		frames    []Stackframe
+		wantOk    bool
+		wantFrame int
+	}{
+		{
+			name:      "direct panic",
+			frames:    mkFrames("main.cleanup", "runtime.gopanic", "main.f"),
+			wantOk:    true,
+			wantFrame: 1,
+		},
+		{
+			name:      "wrapped panic",
+			frames:    mkFrames("main.cleanup", "main.f.deferwrap1", "runtime.gopanic", "main.f"),
+			wantOk:    true,
+			wantFrame: 2,
+		},
+		{
+			name:      "direct Goexit",
+			frames:    mkFrames("main.cleanup", "runtime.Goexit", "main.f"),
+			wantOk:    true,
+			wantFrame: 1,
+		},
+		{
+			name:      "wrapped Goexit",
+			frames:    mkFrames("main.cleanup", "main.f.deferwrap1", "runtime.Goexit", "main.f"),
+			wantOk:    true,
+			wantFrame: 2,
+		},
+		{
+			name:      "Goexit in two-frame stack",
+			frames:    mkFrames("main.cleanup", "runtime.Goexit"),
+			wantOk:    true,
+			wantFrame: 1,
+		},
+		{
+			name:      "deferred Goexit during panic prefers outer frame",
+			frames:    mkFrames("main.cleanup", "runtime.Goexit", "runtime.gopanic", "main.f"),
+			wantOk:    true,
+			wantFrame: 2,
+		},
+		{
+			name:      "deferreturn call",
+			frames:    mkFrames("main.cleanup", "runtime.deferreturn", "main.f"),
+			wantOk:    false,
+			wantFrame: 0,
+		},
+		{
+			name:      "direct call",
+			frames:    mkFrames("main.cleanup", "main.f", "main.main"),
+			wantOk:    false,
+			wantFrame: 0,
+		},
+		{
+			name:      "nil functions",
+			frames:    mkFrames("main.cleanup", "", ""),
+			wantOk:    false,
+			wantFrame: 0,
+		},
+		{
+			name:      "single frame",
+			frames:    mkFrames("runtime.Goexit"),
+			wantOk:    false,
+			wantFrame: 0,
+		},
+		{
+			name:      "empty stack",
+			frames:    nil,
+			wantOk:    false,
+			wantFrame: 0,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotOk, gotFrame := isPanicOrGoexitCall(tc.frames)
+			if gotOk != tc.wantOk || gotFrame != tc.wantFrame {
+				t.Errorf("isPanicOrGoexitCall() = (%v, %d), want (%v, %d)", gotOk, gotFrame, tc.wantOk, tc.wantFrame)
+			}
+		})
+	}
+}

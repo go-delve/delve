@@ -1537,8 +1537,8 @@ func findCallInstrForRet(p Process, mem MemoryReadWriter, ret uint64, fn *Functi
 //     current frame
 //   - the return address of the current frame if the current frame was
 //     created by a runtime.deferreturn run
-//   - the return address of the runtime.gopanic frame if the current frame
-//     was created by a panic
+//   - the return address of the runtime.gopanic or runtime.Goexit frame if
+//     the current frame was created by a panic or runtime.Goexit
 //
 // This function is used to implement reversed StepOut
 func stepOutReverse(p *Target, topframe, retframe Stackframe, sameGCond ast.Expr) error {
@@ -1567,7 +1567,7 @@ func stepOutReverse(p *Target, topframe, retframe Stackframe, sameGCond ast.Expr
 
 	var callpc uint64
 
-	if ok, panicFrame := isPanicCall(frames); ok {
+	if ok, panicFrame := isPanicOrGoexitCall(frames); ok {
 		if len(frames) < panicFrame+2 || frames[panicFrame+1].Current.Fn == nil {
 			if panicFrame < len(frames) {
 				return &ErrNoSourceForPC{frames[panicFrame].Current.PC}

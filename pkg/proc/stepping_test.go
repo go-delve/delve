@@ -256,6 +256,51 @@ func TestNextPanicAndDirectCall(t *testing.T) {
 		{18, 6}}, "main.callAndPanic2", t)
 }
 
+func TestNextGoexitDeferredCall(t *testing.T) {
+	// Next should not step into a deferred function if it is called
+	// directly, but should stop in it when called by runtime.Goexit.
+	t.Run("direct", func(t *testing.T) {
+		testseq2(t, "defergoexit", "", []seqTest{
+			{contContinue, 25},
+			{contNext, 26},
+			{contNext, 11}})
+	})
+	t.Run("callee", func(t *testing.T) {
+		// Goexit is called by a callee (like testing.(*T).FailNow) and the
+		// deferred call has arguments, so it is called through a wrapper.
+		testseq2(t, "defergoexit", "", []seqTest{
+			{contContinue, 32},
+			{contNext, 33},
+			{contNext, func(p *proc.Target) {
+				assertFunctionName(p, t, "main.sampleFunctionArg", "Next()")
+			}}})
+	})
+	t.Run("closure", func(t *testing.T) {
+		testseq2(t, "defergoexit", "", []seqTest{
+			{contContinue, 41},
+			{contNext, func(p *proc.Target) {
+				assertFunctionName(p, t, "main.goexitClosure.func1", "Next()")
+			}}})
+	})
+}
+
+func TestStepOutGoexitDeferredCall(t *testing.T) {
+	// StepOut should not step into a deferred function if it is called
+	// directly, but should stop in it when called by runtime.Goexit.
+	t.Run("direct", func(t *testing.T) {
+		testseq2(t, "defergoexit", "", []seqTest{
+			{contContinue, 25},
+			{contStepout, 11}})
+	})
+	t.Run("callee", func(t *testing.T) {
+		testseq2(t, "defergoexit", "", []seqTest{
+			{contContinue, 19},
+			{contStepout, func(p *proc.Target) {
+				assertFunctionName(p, t, "main.sampleFunctionArg", "StepOut()")
+			}}})
+	})
+}
+
 func TestStepCall(t *testing.T) {
 	testseq("testnextprog", contStep, []nextTest{
 		{34, 13},
@@ -504,6 +549,23 @@ func TestBackwardNextDeferPanic(t *testing.T) {
 		{contReverseNext, 22},
 		{contReverseNext, 21},
 		{contReverseNext, 28},
+	})
+}
+
+func TestBackwardStepOutDeferGoexit(t *testing.T) {
+	if testBackend != "rr" {
+		t.Skip("Reverse stepping test needs rr")
+	}
+	testseq2(t, "defergoexit", "", []seqTest{
+		{contContinue, 26},
+		{contNext, 11},
+		{contReverseStepout, 26},
+
+		{contContinueToBreakpoint, 33},
+		{contNext, func(p *proc.Target) {
+			assertFunctionName(p, t, "main.sampleFunctionArg", "Next()")
+		}},
+		{contReverseStepout, 19},
 	})
 }
 

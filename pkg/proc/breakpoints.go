@@ -89,18 +89,19 @@ type Breaklet struct {
 	Cond ast.Expr
 
 	// DeferReturns: when kind == NextDeferBreakpoint this breakpoint
-	// will also check if the caller is runtime.gopanic or if the return
-	// address is in the DeferReturns array.
+	// will also check if the caller is runtime.gopanic or runtime.Goexit,
+	// or if the return address is in the DeferReturns array.
 	// Next uses NextDeferBreakpoints for the breakpoint it sets on the
 	// deferred function, DeferReturns is populated with the
 	// addresses of calls to runtime.deferreturn in the current
 	// function. This ensures that the breakpoint on the deferred
-	// function only triggers on panic or on the defer call to
-	// the function, not when the function is called directly
+	// function only triggers on panic, runtime.Goexit, or on the defer
+	// call to the function, not when the function is called directly
 	DeferReturns []uint64
 
 	// checkPanicCall checks that the breakpoint happened while the function was
-	// called by a panic. It is only checked for WatchOutOfScopeBreakpoint Kind.
+	// called by a panic or runtime.Goexit. It is only checked for
+	// WatchOutOfScopeBreakpoint Kind.
 	checkPanicCall bool
 
 	// callback is called if every other condition for this breaklet is met,
@@ -132,7 +133,7 @@ const (
 	// NextDeferBreakpoint is a breakpoint set by Next on the
 	// first deferred function. In addition to checking their condition
 	// breakpoints of this kind will also check that the function has been
-	// called by runtime.gopanic or through runtime.deferreturn.
+	// called by runtime.gopanic, by runtime.Goexit, or through runtime.deferreturn.
 	NextDeferBreakpoint
 	// StepBreakpoint is a breakpoint set by Step on a CALL instruction,
 	// Continue will set a new breakpoint (of NextBreakpoint kind) on the
@@ -323,7 +324,7 @@ func (bpstate *BreakpointState) checkCond(tgt *Target, breaklet *Breaklet, threa
 		if breaklet.Kind&NextDeferBreakpoint != 0 {
 			frames, err := ThreadStacktrace(tgt, thread, 2)
 			if err == nil {
-				nextDeferOk, _ = isPanicCall(frames)
+				nextDeferOk, _ = isPanicOrGoexitCall(frames)
 				if !nextDeferOk {
 					nextDeferOk, _ = isDeferReturnCall(frames, breaklet.DeferReturns)
 				}
@@ -335,7 +336,7 @@ func (bpstate *BreakpointState) checkCond(tgt *Target, breaklet *Breaklet, threa
 		if breaklet.checkPanicCall {
 			frames, err := ThreadStacktrace(tgt, thread, 2)
 			if err == nil {
-				ipc, _ := isPanicCall(frames)
+				ipc, _ := isPanicOrGoexitCall(frames)
 				active = active && ipc
 			}
 		}
@@ -404,7 +405,7 @@ func checkHitCond(lbp *LogicalBreakpoint, goroutineID int64) bool {
 	return false
 }
 
-func isPanicCall(frames []Stackframe) (bool, int) {
+func isPanicOrGoexitCall(frames []Stackframe) (bool, int) {
 	// In Go prior to 1.17 the call stack for a panic is:
 	//  0. deferred function call
 	//  1. runtime.callN
@@ -412,14 +413,17 @@ func isPanicCall(frames []Stackframe) (bool, int) {
 	// in Go after 1.17 it is either:
 	//  0. deferred function call
 	//  1. deferred call wrapper
-	//  2. runtime.gopanic
+	//  2. runtime.gopanic (or runtime.Goexit)
 	// or:
 	//  0. deferred function call
-	//  1. runtime.gopanic
-	if len(frames) >= 3 && frames[2].Current.Fn != nil && frames[2].Current.Fn.Name == "runtime.gopanic" {
+	//  1. runtime.gopanic (or runtime.Goexit)
+	isPanicOrGoexit := func(fn *Function) bool {
+		return fn != nil && (fn.Name == "runtime.gopanic" || fn.Name == "runtime.Goexit")
+	}
+	if len(frames) >= 3 && isPanicOrGoexit(frames[2].Current.Fn) {
 		return true, 2
 	}
-	if len(frames) >= 2 && frames[1].Current.Fn != nil && frames[1].Current.Fn.Name == "runtime.gopanic" {
+	if len(frames) >= 2 && isPanicOrGoexit(frames[1].Current.Fn) {
 		return true, 1
 	}
 	return false, 0

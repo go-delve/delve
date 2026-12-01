@@ -5270,6 +5270,50 @@ func TestWatchpointStack(t *testing.T) {
 	})
 }
 
+func TestWatchpointStackGoexit(t *testing.T) {
+	skipOn(t, "not implemented", "freebsd")
+	skipOn(t, "not implemented", "386")
+	skipOn(t, "not implemented", "ppc64le")
+	skipOn(t, "not implemented", "riscv64")
+	skipOn(t, "not implemented", "loong64")
+	skipOn(t, "see https://github.com/go-delve/delve/issues/2768", "windows")
+	if _, isTeamCityTest := os.LookupEnv("TEAMCITY_VERSION"); isTeamCityTest {
+		skipOn(t, "CI is running a version of macOS that is too old (11.2)", "darwin", "arm64")
+	}
+	protest.AllowRecording(t)
+
+	position1 := []int{26, 27}
+
+	withTestProcess("databpstackgoexit", t, func(p *proc.Target, grp *proc.TargetGroup, fixture protest.Fixture) {
+		setFileBreakpoint(p, t, fixture.Source, 20) // Position 0 breakpoint
+		clearlen := len(p.Breakpoints().M)
+
+		assertNoError(grp.Continue(), t, "Continue 0")
+		assertLineNumber(p, t, 20, "Continue 0") // Position 0
+
+		scope, err := proc.GoroutineScope(p, p.CurrentThread())
+		assertNoError(err, t, "GoroutineScope")
+
+		_, err = p.SetWatchpoint(0, scope, "w", proc.WatchWrite, nil)
+		assertNoError(err, t, "SetWatchpoint(write-only)")
+
+		assertNoError(grp.Continue(), t, "Continue 1")
+		assertLineNumberIn(p, t, position1, "Continue 1") // Position 1
+
+		assertNoError(grp.Continue(), t, "Continue 2")
+		t.Logf("%#v", p.CurrentThread().Breakpoint().Breakpoint)
+		assertLineNumber(p, t, 12, "Continue 2") // cleanup() (watchpoint gone out of scope via runtime.Goexit)
+
+		if len(p.Breakpoints().M) != clearlen {
+			t.Errorf("wrong number of breakpoints after watchpoint goes out of scope: %d", len(p.Breakpoints().M)-clearlen)
+		}
+
+		if len(p.Breakpoints().WatchOutOfScope) != 1 {
+			t.Errorf("wrong number of out-of-scope watchpoints after watchpoint goes out of scope: %d", len(p.Breakpoints().WatchOutOfScope))
+		}
+	})
+}
+
 func TestWatchpointStackBackwardsOutOfScope(t *testing.T) {
 	skipUnlessOn(t, "only for recorded targets", "rr")
 	protest.AllowRecording(t)
