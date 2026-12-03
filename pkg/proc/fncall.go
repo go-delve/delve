@@ -93,10 +93,8 @@ type functionCallState struct {
 	// undoInjection is set after evalop.CallInjectionSetTarget runs and cleared by evalCallInjectionComplete
 	// it contains information on how to undo a function call injection without running it
 	undoInjection *undoInjection
-	// targetSet is true after CallInjectionSetTarget runs. Unlike undoInjection it
-	// is not cleared by CallInjectionComplete, so RestoreRegisters can tell whether
-	// the target was ever configured.
-	targetSet bool
+	// callInjectionCompleted is true once CallInjectionComplete runs.
+	callInjectionCompleted bool
 
 	// hasDebugPinner is true if the target has runtime.debugPinner
 	hasDebugPinner bool
@@ -812,17 +810,12 @@ const (
 )
 
 // checkCallInjectionReadyToFinish records an error if the call injection
-// protocol is finishing without CallInjectionSetTarget having run.
-// Precheck failures never reach SetTarget but already set fncall.err, so
-// those are left alone.
+// protocol is finishing before CallInjectionComplete ran and no earlier error
+// (such as a precheck failure) explains why.
 func checkCallInjectionReadyToFinish(fncall *functionCallState) {
-	if !fncall.targetSet && fncall.err == nil {
-		fncall.err = errors.New("call injection terminated before target was set")
+	if !fncall.callInjectionCompleted && fncall.err == nil {
+		fncall.err = errors.New("call injection terminated before CallInjectionComplete")
 	}
-}
-
-func unknownProtocolRegisterError(regval uint64) error {
-	return fmt.Errorf("unknown value of protocol register %#x", regval)
 }
 
 // funcCallStep executes one step of the function call injection protocol.
@@ -979,7 +972,7 @@ func funcCallStep(callScope *EvalScope, stack *evalStack, thread Thread) bool {
 		// Unknown protocol register value: do not continue blindly. Continuing
 		// without SetTarget can finish the call and then panic in
 		// evalCallInjectionSetTarget (see issues #4085, #4363).
-		fncall.err = unknownProtocolRegisterError(regval)
+		fncall.err = fmt.Errorf("unknown value of protocol register %#x", regval)
 		stack.callInjectionContinue = true
 		fncallLog("%v", fncall.err)
 	}
@@ -1041,7 +1034,6 @@ func (scope *EvalScope) evalCallInjectionSetTarget(op *evalop.CallInjectionSetTa
 	callOP(scope.BinInfo, thread, regs, fncall.fn.Entry)
 
 	fncall.undoInjection = undo
-	fncall.targetSet = true
 
 	if fncall.receiver != nil {
 		err := funcCallCopyOneArg(scope, fncall, fncall.receiver, &fncall.formalArgs[0], thread)

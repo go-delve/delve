@@ -176,7 +176,7 @@ func TestCallInjectionProtocol(t *testing.T) {
 		regs       []uint64
 		wantSubstr string // if non-empty, err must contain this
 	}{
-		{[]uint64{16}, "terminated before target"}, // premature restore (#4085/#4363)
+		{[]uint64{16}, "terminated before CallInjectionComplete"}, // premature restore (#4085/#4363)
 		{[]uint64{0x42, 16}, ""},                   // unknown then restore
 		{[]uint64{0, 16}, ""},                      // complete-call then restore
 	}

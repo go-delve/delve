@@ -1261,6 +1261,7 @@ func (stack *evalStack) executeOp() {
 
 	case *evalop.CallInjectionComplete:
 		fncall := stack.fncallPeek()
+		fncall.callInjectionCompleted = true
 		fncall.doPinning = op.DoPinning
 		if op.DoPinning {
 			fncall.undoInjection.doComplete2 = true

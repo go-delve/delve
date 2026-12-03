@@ -133,16 +133,23 @@ func TestCheckCallInjectionReadyToFinish(t *testing.T) {
 			t.Fatalf("expected precheck error to be preserved, got %v", fncall.err)
 		}
 	})
-	t.Run("okWhenTargetWasSet", func(t *testing.T) {
-		fncall := &functionCallState{targetSet: true}
+	t.Run("errorsAfterSetTargetBeforeComplete", func(t *testing.T) {
+		fncall := &functionCallState{undoInjection: &undoInjection{}}
 		checkCallInjectionReadyToFinish(fncall)
-		if fncall.err != nil {
-			t.Fatalf("unexpected error when SetTarget had run: %v", fncall.err)
+		if fncall.err == nil {
+			t.Fatal("expected error before CallInjectionComplete")
 		}
 	})
-	t.Run("okWhenTargetWasSetEvenIfUndoCleared", func(t *testing.T) {
-		// CallInjectionComplete clears undoInjection on success; targetSet must remain.
-		fncall := &functionCallState{targetSet: true, undoInjection: nil}
+	t.Run("okAfterComplete", func(t *testing.T) {
+		fncall := &functionCallState{undoInjection: &undoInjection{}}
+		stack := &evalStack{
+			fncalls: []*functionCallState{fncall},
+			ops:     []evalop.Op{&evalop.CallInjectionComplete{}},
+		}
+		stack.executeOp()
+		if stack.err != nil {
+			t.Fatal(stack.err)
+		}
 		checkCallInjectionReadyToFinish(fncall)
 		if fncall.err != nil {
 			t.Fatalf("unexpected error after Complete cleared undoInjection: %v", fncall.err)
