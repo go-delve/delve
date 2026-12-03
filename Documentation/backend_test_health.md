@@ -1,9 +1,9 @@
 Tests skipped by each supported backend:
 
-* 386 skipped = 11
+* 386 skipped = 12
 	* 1 broken
 	* 3 broken - cgo stacktraces
-	* 6 not implemented
+	* 7 not implemented
 	* 1 not working due to optimizations
 * arm64 skipped = 1
 	* 1 broken - global variable symbolication
@@ -14,10 +14,10 @@ Tests skipped by each supported backend:
 	* 1 broken - cgo stacktraces
 * darwin/lldb skipped = 1
 	* 1 upstream issue
-* freebsd skipped = 15
+* freebsd skipped = 16
 	* 2 flaky
 	* 4 follow exec not implemented on freebsd
-	* 7 not implemented
+	* 8 not implemented
 	* 2 not working on freebsd
 * linux/386 skipped = 4
 	* 1 G pointer of Go shared libraries not supported
@@ -36,22 +36,22 @@ Tests skipped by each supported backend:
 	* 1 broken
 	* 1 not implemented
 	* 3 not working on linux/riscv64
-* loong64 skipped = 7
-	* 1 broken - global variable symbolication
-	* 6 not implemented
-* pie skipped = 2
-	* 2 upstream issue - https://github.com/golang/go/issues/29322
-* ppc64le skipped = 14
-	* 6 broken
+* loong64 skipped = 8
 	* 1 broken - global variable symbolication
 	* 7 not implemented
-* riscv64 skipped = 7
+* pie skipped = 2
+	* 2 upstream issue - https://github.com/golang/go/issues/29322
+* ppc64le skipped = 15
+	* 6 broken
 	* 1 broken - global variable symbolication
-	* 6 not implemented
-* windows skipped = 10
+	* 8 not implemented
+* riscv64 skipped = 8
+	* 1 broken - global variable symbolication
+	* 7 not implemented
+* windows skipped = 11
 	* 1 broken
 	* 3 not working on windows
-	* 6 see https://github.com/go-delve/delve/issues/2768
+	* 7 see https://github.com/go-delve/delve/issues/2768
 * windows/arm64 skipped = 3
 	* 2 broken - cgo stacktraces
 	* 1 flaky

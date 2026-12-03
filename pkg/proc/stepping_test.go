@@ -256,6 +256,69 @@ func TestNextPanicAndDirectCall(t *testing.T) {
 		{18, 6}}, "main.callAndPanic2", t)
 }
 
+func TestNextGoexitDeferredCall(t *testing.T) {
+	// Next should not step into a deferred function if it is called
+	// directly, but should stop in it when called by runtime.Goexit.
+	t.Run("direct", func(t *testing.T) {
+		testseq2(t, "defergoexit", "", []seqTest{
+			{contContinue, 25},
+			{contNext, 26},
+			{contNext, 11}})
+	})
+	t.Run("callee", func(t *testing.T) {
+		// Goexit is called by a callee (like testing.(*T).FailNow) and the
+		// deferred call has arguments, so it is called through a wrapper.
+		testseq2(t, "defergoexit", "", []seqTest{
+			{contContinue, 32},
+			{contNext, 33},
+			{contNext, func(p *proc.Target) {
+				assertFunctionName(p, t, "main.sampleFunctionArg", "Next()")
+			}}})
+	})
+	t.Run("closure", func(t *testing.T) {
+		testseq2(t, "defergoexit", "", []seqTest{
+			{contContinue, 41},
+			{contNext, func(p *proc.Target) {
+				assertFunctionName(p, t, "main.goexitClosure.func1", "Next()")
+			}}})
+	})
+	t.Run("helperCalledByOtherDefer", func(t *testing.T) {
+		// Next should not mistake a normal call from another deferred function
+		// for a deferred call invoked by runtime.Goexit.
+		testseq2(t, "defergoexit", "", []seqTest{
+			{contContinue, 56},
+			{contNext, func(p *proc.Target) {
+				assertFunctionName(p, t, "main.sampleFunction", "Next()")
+				frames, err := proc.ThreadStacktrace(p, p.CurrentThread(), 2)
+				assertNoError(err, t, "ThreadStacktrace")
+				if len(frames) < 2 || frames[1].Current.Fn == nil || frames[1].Current.Fn.Name != "runtime.Goexit" {
+					var caller string
+					if len(frames) >= 2 && frames[1].Current.Fn != nil {
+						caller = frames[1].Current.Fn.Name
+					}
+					t.Fatalf("stopped in sampleFunction with caller %q, want runtime.Goexit", caller)
+				}
+			}}})
+	})
+}
+
+func TestStepOutGoexitDeferredCall(t *testing.T) {
+	// StepOut should not step into a deferred function if it is called
+	// directly, but should stop in it when called by runtime.Goexit.
+	t.Run("direct", func(t *testing.T) {
+		testseq2(t, "defergoexit", "", []seqTest{
+			{contContinue, 25},
+			{contStepout, 11}})
+	})
+	t.Run("callee", func(t *testing.T) {
+		testseq2(t, "defergoexit", "", []seqTest{
+			{contContinue, 19},
+			{contStepout, func(p *proc.Target) {
+				assertFunctionName(p, t, "main.sampleFunctionArg", "StepOut()")
+			}}})
+	})
+}
+
 func TestStepCall(t *testing.T) {
 	testseq("testnextprog", contStep, []nextTest{
 		{34, 13},
@@ -434,6 +497,18 @@ func TestBackwardStepOutGeneral(t *testing.T) {
 	})
 }
 
+func TestBackwardStepOutGoexitCleanupHelper(t *testing.T) {
+	if testBackend != "rr" {
+		t.Skip("Reverse stepping test needs rr")
+	}
+	// Goexit invokes cleanup as a defer, but cleanup calls helper normally.
+	testseq2(t, "goexithelper", "", []seqTest{
+		{contContinue, 8},                          // inside helper
+		{contReverseStepout, "goexithelper.go:12"}, // helper() in cleanup
+		{contReverseStepout, "goexithelper.go:20"}, // runtime.Goexit() in goroutine
+	})
+}
+
 func TestBackwardStepGeneral(t *testing.T) {
 	if testBackend != "rr" {
 		t.Skip("Reverse stepping test needs rr")
@@ -504,6 +579,23 @@ func TestBackwardNextDeferPanic(t *testing.T) {
 		{contReverseNext, 22},
 		{contReverseNext, 21},
 		{contReverseNext, 28},
+	})
+}
+
+func TestBackwardStepOutDeferGoexit(t *testing.T) {
+	if testBackend != "rr" {
+		t.Skip("Reverse stepping test needs rr")
+	}
+	testseq2(t, "defergoexit", "", []seqTest{
+		{contContinue, 26},
+		{contNext, 11},
+		{contReverseStepout, 26},
+
+		{contContinueToBreakpoint, 33},
+		{contNext, func(p *proc.Target) {
+			assertFunctionName(p, t, "main.sampleFunctionArg", "Next()")
+		}},
+		{contReverseStepout, 19},
 	})
 }
 
