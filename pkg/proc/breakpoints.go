@@ -100,11 +100,6 @@ type Breaklet struct {
 	// call to the function, not when the function is called directly
 	DeferReturns []uint64
 
-	// checkPanicCall checks that the breakpoint happened while the function was
-	// called by a panic or runtime.Goexit. It is only checked for
-	// WatchOutOfScopeBreakpoint Kind.
-	checkPanicCall bool
-
 	// callback is called if every other condition for this breaklet is met,
 	// the return value will determine if the breaklet should be considered
 	// active.
@@ -236,7 +231,7 @@ func (bp *Breakpoint) VerboseDescr() []string {
 		case StepBreakpoint:
 			r = append(r, fmt.Sprintf("Step Cond=%q", astutil.ExprToString(breaklet.Cond)))
 		case WatchOutOfScopeBreakpoint:
-			r = append(r, fmt.Sprintf("WatchOutOfScope Cond=%q checkPanicCall=%v", astutil.ExprToString(breaklet.Cond), breaklet.checkPanicCall))
+			r = append(r, fmt.Sprintf("WatchOutOfScope Cond=%q", astutil.ExprToString(breaklet.Cond)))
 		case StackResizeBreakpoint:
 			r = append(r, fmt.Sprintf("StackResizeBreakpoint Cond=%q", astutil.ExprToString(breaklet.Cond)))
 		case PluginOpenBreakpoint:
@@ -333,16 +328,7 @@ func (bpstate *BreakpointState) checkCond(tgt *Target, breaklet *Breaklet, threa
 		}
 		active = active && nextDeferOk
 
-	case WatchOutOfScopeBreakpoint:
-		if breaklet.checkPanicCall {
-			frames, err := ThreadStacktrace(tgt, thread, 2)
-			if err == nil {
-				ipc, _ := isPanicOrGoexitCall(frames)
-				active = active && ipc
-			}
-		}
-
-	case StackResizeBreakpoint, PluginOpenBreakpoint, StepIntoNewProcBreakpoint, StepIntoRangeOverFuncBodyBreakpoint, SharedLibBreakpoint:
+	case WatchOutOfScopeBreakpoint, StackResizeBreakpoint, PluginOpenBreakpoint, StepIntoNewProcBreakpoint, StepIntoRangeOverFuncBodyBreakpoint, SharedLibBreakpoint:
 		// no further checks
 
 	case NextInactivatedBreakpoint:
