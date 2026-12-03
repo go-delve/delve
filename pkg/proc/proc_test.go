@@ -5211,37 +5211,18 @@ func TestWatchpointStack(t *testing.T) {
 		_, err = p.SetWatchpoint(0, scope, "w", proc.WatchWrite, nil)
 		assertNoError(err, t, "SetDataBreakpoint(write-only)")
 
-		watchbpnum := 3
-		if recorded, _ := grp.Recorded(); recorded {
-			watchbpnum = 4
-		}
-
-		if len(p.Breakpoints().M) != clearlen+watchbpnum {
-			// want 1 watchpoint, 1 stack resize breakpoint, 1 out of scope sentinel (2 if recorded)
-			t.Errorf("wrong number of breakpoints after setting watchpoint: %d", len(p.Breakpoints().M)-clearlen)
-		}
-
-		var retaddr uint64
-		for _, bp := range p.Breakpoints().M {
-			for _, breaklet := range bp.Breaklets {
-				if breaklet.Kind&proc.WatchOutOfScopeBreakpoint != 0 {
-					retaddr = bp.Addr
-					break
-				}
-			}
-		}
-
-		// Note: for recorded processes retaddr will not always be the return
-		// address, ~50% of the times it will be the address of the CALL
-		// instruction preceding the return address, this does not matter for this
-		// test.
+		// Share the return sentinel with a user breakpoint. Clearing the
+		// watchpoint must leave the user breakpoint intact.
+		frames, err := proc.ThreadStacktrace(p, p.CurrentThread(), 1)
+		assertNoError(err, t, "ThreadStacktrace")
+		retaddr := frames[0].Ret
+		withWatch := len(p.Breakpoints().M)
 
 		_, err = p.SetBreakpoint(0, retaddr, proc.UserBreakpoint, nil)
 		assertNoError(err, t, "SetBreakpoint")
 
-		if len(p.Breakpoints().M) != clearlen+watchbpnum {
-			// want 1 watchpoint, 1 stack resize breakpoint, 1 out of scope sentinel (which is also a user breakpoint) (and another out of scope sentinel if recorded)
-			t.Errorf("wrong number of breakpoints after setting watchpoint: %d", len(p.Breakpoints().M)-clearlen)
+		if len(p.Breakpoints().M) != withWatch {
+			t.Error("user breakpoint did not share the return sentinel")
 		}
 
 		assertNoError(grp.Continue(), t, "Continue 1")
@@ -5270,7 +5251,7 @@ func TestWatchpointStack(t *testing.T) {
 	})
 }
 
-func TestWatchpointStackGoexit(t *testing.T) {
+func TestWatchpointStackUnwind(t *testing.T) {
 	skipOn(t, "not implemented", "freebsd")
 	skipOn(t, "not implemented", "386")
 	skipOn(t, "not implemented", "ppc64le")
@@ -5280,38 +5261,51 @@ func TestWatchpointStackGoexit(t *testing.T) {
 	if _, isTeamCityTest := os.LookupEnv("TEAMCITY_VERSION"); isTeamCityTest {
 		skipOn(t, "CI is running a version of macOS that is too old (11.2)", "darwin", "arm64")
 	}
-	protest.AllowRecording(t)
+	for _, mode := range []string{"goexit", "recover-inner", "recover-owner", "recover-outer"} {
+		t.Run(mode, func(t *testing.T) {
+			protest.AllowRecording(t)
+			withTestProcessArgs("databpstackgoexit", t, ".", []string{mode}, 0, func(p *proc.Target, grp *proc.TargetGroup, fixture protest.Fixture) {
+				setFileBreakpoint(p, t, fixture.Source, 22) // Position 0 breakpoint
+				clearlen := len(p.Breakpoints().M)
 
-	position1 := []int{26, 27}
+				assertNoError(grp.Continue(), t, "Continue 0")
+				assertLineNumber(p, t, 22, "Continue 0") // Position 0
 
-	withTestProcess("databpstackgoexit", t, func(p *proc.Target, grp *proc.TargetGroup, fixture protest.Fixture) {
-		setFileBreakpoint(p, t, fixture.Source, 20) // Position 0 breakpoint
-		clearlen := len(p.Breakpoints().M)
+				scope, err := proc.GoroutineScope(p, p.CurrentThread())
+				assertNoError(err, t, "GoroutineScope")
 
-		assertNoError(grp.Continue(), t, "Continue 0")
-		assertLineNumber(p, t, 20, "Continue 0") // Position 0
+				wp, err := p.SetWatchpoint(0, scope, "w", proc.WatchWrite, nil)
+				assertNoError(err, t, "SetWatchpoint(write-only)")
 
-		scope, err := proc.GoroutineScope(p, p.CurrentThread())
-		assertNoError(err, t, "GoroutineScope")
+				assertNoError(grp.Continue(), t, "Continue 1")
+				assertLineNumberIn(p, t, []int{47, 48}, "Continue 1") // Position 1
 
-		_, err = p.SetWatchpoint(0, scope, "w", proc.WatchWrite, nil)
-		assertNoError(err, t, "SetWatchpoint(write-only)")
+				writes := 2 // inner's deferred write and f's deferred write
+				if mode == "recover-inner" {
+					writes++ // f also resumes after inner returns
+				}
+				for i := range writes {
+					assertNoError(grp.Continue(), t, "continue to write")
+					if p.CurrentThread().Breakpoint().Breakpoint != wp {
+						t.Fatalf("write %d: stopped at %v instead of the watchpoint", i+1, p.CurrentThread().Breakpoint().Breakpoint)
+					}
+					assertFunctionName(p, t, "main.write", "watchpoint")
+				}
+				assertNoError(grp.Continue(), t, "continue until w goes out of scope")
+				if mode == "recover-owner" || mode == "recover-inner" {
+					assertFunctionName(p, t, "main.main", "normal return from f")
+				}
 
-		assertNoError(grp.Continue(), t, "Continue 1")
-		assertLineNumberIn(p, t, position1, "Continue 1") // Position 1
+				if len(p.Breakpoints().M) != clearlen {
+					t.Errorf("wrong number of breakpoints after watchpoint goes out of scope: %d", len(p.Breakpoints().M)-clearlen)
+				}
 
-		assertNoError(grp.Continue(), t, "Continue 2")
-		t.Logf("%#v", p.CurrentThread().Breakpoint().Breakpoint)
-		assertLineNumber(p, t, 12, "Continue 2") // cleanup() (watchpoint gone out of scope via runtime.Goexit)
-
-		if len(p.Breakpoints().M) != clearlen {
-			t.Errorf("wrong number of breakpoints after watchpoint goes out of scope: %d", len(p.Breakpoints().M)-clearlen)
-		}
-
-		if len(p.Breakpoints().WatchOutOfScope) != 1 {
-			t.Errorf("wrong number of out-of-scope watchpoints after watchpoint goes out of scope: %d", len(p.Breakpoints().WatchOutOfScope))
-		}
-	})
+				if expired := p.Breakpoints().WatchOutOfScope; len(expired) != 1 || expired[0] != wp {
+					t.Errorf("wrong number of out-of-scope watchpoints after watchpoint goes out of scope: %d", len(p.Breakpoints().WatchOutOfScope))
+				}
+			})
+		})
+	}
 }
 
 func TestWatchpointStackBackwardsOutOfScope(t *testing.T) {
