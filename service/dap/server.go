@@ -2396,7 +2396,7 @@ func (s *Session) onAttachRequest(request *dap.AttachRequest) {
 			args.Backend = "default"
 		}
 		s.config.Debugger.Backend = args.Backend
-		// New uses the first process argument as the executable path when attaching.
+		// debugger.New uses the first process argument as the executable path when attaching.
 		var processArgs []string
 		if args.Executable != "" {
 			processArgs = []string{args.Executable}
