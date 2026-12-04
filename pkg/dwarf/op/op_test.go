@@ -80,3 +80,33 @@ func TestBra(t *testing.T) {
 		byte(DW_OP_drop),
 	})
 }
+
+func TestDwarfRegistersCopy(t *testing.T) {
+	t.Parallel()
+	dregs := make([]*DwarfRegister, 4)
+	dregs[0] = DwarfRegisterFromUint64(0x10)
+	regs := NewDwarfRegisters(0, dregs, nil, 0, 1, 2, 3)
+
+	loadCount := 0
+	regs.SetLoadMoreCallback(func() {
+		loadCount++
+		regs.AddReg(3, DwarfRegisterFromUint64(0x42))
+	})
+
+	cp := regs.Copy()
+	if loadCount != 1 {
+		t.Fatalf("expected loadMore called once on Copy, got %d", loadCount)
+	}
+	if got := cp.Uint64Val(3); got != 0x42 {
+		t.Fatalf("copied deferred reg 3 = %#x, want 0x42", got)
+	}
+	// Accessing an undefined register on the copy must not re-invoke loadMore.
+	_ = cp.Reg(2)
+	if loadCount != 1 {
+		t.Fatalf("expected loadMore not called again, got %d", loadCount)
+	}
+	cp.AddReg(0, DwarfRegisterFromUint64(0x99))
+	if got := regs.Uint64Val(0); got != 0x10 {
+		t.Fatalf("AddReg on copy mutated original reg 0: got %#x, want 0x10", got)
+	}
+}
