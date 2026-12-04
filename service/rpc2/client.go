@@ -552,7 +552,7 @@ func (c *RPCClient) IsMulticlient() bool {
 func (c *RPCClient) Disconnect(cont bool) error {
 	if cont {
 		out := new(CommandOut)
-		c.client.Go("RPCServer.Command", &api.DebuggerCommand{Name: api.Continue, ReturnInfoLoadConfig: c.retValLoadCfg}, &out, nil)
+		c.client.Go("RPCServer.Command", &api.DebuggerCommand{Name: api.Continue, ReturnInfoLoadConfig: c.retValLoadCfg, Unattended: true}, &out, nil)
 	}
 	return c.client.Close()
 }
