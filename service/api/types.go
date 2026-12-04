@@ -817,7 +817,7 @@ const (
 
 type EvalStarlarkOut struct {
 	ThreadID    uint64
-	Output      string
+	Output      []byte
 	Kind        StarlarkOutKind
 	Args        []string // arguments for when Kind is not api.StarlarkDone
 	IsCancelled bool

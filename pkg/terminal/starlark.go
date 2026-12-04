@@ -49,7 +49,7 @@ func starlarkEvalOne(threadID uint64, t *Term, c *Commands, path, source string,
 			buf, errToStarlark = os.ReadFile(out.Args[0])
 			value = string(buf)
 		case api.StarlarkPrint:
-			fmt.Fprintln(t.stdout, out.Output)
+			fmt.Fprintln(t.stdout, string(out.Output))
 		case api.StarlarkRegisterCommand:
 			cmdName := out.Args[0]
 			help := out.Args[1]
@@ -63,8 +63,8 @@ func starlarkEvalOne(threadID uint64, t *Term, c *Commands, path, source string,
 		}
 		out, errFromStarlark = t.client.EvalStarlarkContinue(threadID, value, api.EvalScope{GoroutineID: -1, Frame: c.frame}, t.loadConfig(), errToStarlark)
 	}
-	if out.Output != "" {
-		fmt.Fprintln(t.stdout, out.Output)
+	if len(out.Output) > 0 {
+		fmt.Fprintln(t.stdout, string(out.Output))
 	}
 	return out.ThreadID, out.IsCancelled, errFromStarlark
 }

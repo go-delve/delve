@@ -127,7 +127,7 @@ func evalStarlarkNoninteractive(d *Debugger, resps chan starlarkTestResp, respFn
 func TestEvalStarlarkNoninteractive_Expression_ReturnsOutput(t *testing.T) {
 	d, resps, respFn := newStarlarkTestDebugger()
 	r := evalStarlarkNoninteractive(d, resps, respFn, "1+2")
-	if r.err != nil || r.out.Kind != api.StarlarkDone || r.out.Output != "3" {
+	if r.err != nil || r.out.Kind != api.StarlarkDone || string(r.out.Output) != "3" {
 		t.Fatalf("expected StarlarkDone with output \"3\", got: %#v %v", r.out, r.err)
 	}
 	d.StarlarkEnv.threadsMu.Lock()

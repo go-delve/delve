@@ -545,7 +545,7 @@ func (env *StarlarkEnv) respondFull(thread *starlarkThread, kind api.StarlarkOut
 	default:
 	}
 	r.Kind = kind
-	r.Output = outstr
+	r.Output = []byte(outstr)
 	r.Args = args
 	if err != nil {
 		r.Err = err.Error()
