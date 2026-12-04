@@ -295,7 +295,12 @@ func initDwarfRegistersFromSlice(maxRegs int, regs Registers, nameToDwarf map[st
 }
 
 func loadMoreDwarfRegistersFromSliceFunc(dr *op.DwarfRegisters, regs Registers, nameToDwarf map[string]int) func() {
+	loaded := false
 	return func() {
+		if loaded {
+			return
+		}
+		loaded = true
 		regslice, err := regs.Slice(true)
 		dr.FloatLoadError = err
 		for _, reg := range regslice {
