@@ -107,6 +107,21 @@ Packages with the same name can be disambiguated by using the full package path.
 (dlv) p "some/other/package".A
 ```
 
+# Type casts with quoted type names
+
+If a package-qualified type in a cast produces `no type entry found`, quote the
+complete type name:
+
+```
+(dlv) p *("*some/package.Type")(0xc82000a440)
+```
+
+The quoted string is looked up verbatim in the debug information instead of
+going through Delve's package path expansion. This is useful when type parsing
+or package path resolution does not produce the exact type name recorded by
+the compiler. The `types` command can list type names available in the current
+target.
+
 # Pointers in Cgo
 
 Char pointers are always treated as NUL terminated strings, both indexing and the slice operator can be applied to them. Other C pointers can also be used similarly to Go slices, with indexing and the slice operator. In both of these cases it is up to the user to respect array bounds.
