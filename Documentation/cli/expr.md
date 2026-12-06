@@ -98,7 +98,7 @@ If the contents of the interface variable are a struct or a pointer to struct th
 2
 ```
 
-# Specifying package paths
+# Specifying package paths and type names
 
 Packages with the same name can be disambiguated by using the full package path. For example, if the application imports two packages, `some/package` and `some/other/package`, both defining a variable `A`, the two variables can be accessed using this syntax:
 
@@ -107,20 +107,11 @@ Packages with the same name can be disambiguated by using the full package path.
 (dlv) p "some/other/package".A
 ```
 
-# Type casts with quoted type names
-
-If a package-qualified type in a cast produces `no type entry found`, quote the
-complete type name:
+The same goes for type names used in casts. If a type cast produces `no type entry found`, quote the complete type name:
 
 ```
 (dlv) p *("*some/package.Type")(0xc82000a440)
 ```
-
-The quoted string is looked up verbatim in the debug information instead of
-going through Delve's package path expansion. This is useful when type parsing
-or package path resolution does not produce the exact type name recorded by
-the compiler. The `types` command can list type names available in the current
-target.
 
 # Pointers in Cgo
 
