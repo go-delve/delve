@@ -134,7 +134,18 @@ func (s *RPCServer) Command(command api.DebuggerCommand, cb service.RPCCallback)
 	if !command.WithEvents {
 		eventsFn = nil
 	}
-	st, err := s.debugger.Command(&command, cb.SetupDoneChan(), cb.DisconnectChan(), eventsFn)
+	clientStatusCh := cb.DisconnectChan()
+	if command.Unattended {
+		switch command.Name {
+		case api.Continue, api.DirectionCongruentContinue, api.Rewind:
+			// ok
+		default:
+			cb.Return(CommandOut{}, errors.New("bad command for unattended"))
+		}
+		clientStatusCh = make(chan struct{})
+		close(clientStatusCh)
+	}
+	st, err := s.debugger.Command(&command, cb.SetupDoneChan(), clientStatusCh, eventsFn)
 	if err != nil {
 		cb.Return(nil, err)
 		return

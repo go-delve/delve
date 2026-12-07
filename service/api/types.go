@@ -479,6 +479,10 @@ type DebuggerCommand struct {
 	// violate the rules about stack objects you can disable this safety check
 	// by setting UnsafeCall to true.
 	UnsafeCall bool `json:"unsafeCall,omitempty"`
+
+	// Unattended signals that the command should be run as if the client had
+	// already disconnected. Only accepted for continue and rewind.
+	Unattended bool
 }
 
 // BreakpointInfo contains information about the current breakpoint
