@@ -1,9 +1,8 @@
 package main
 
 import (
-	"fmt"
+	"os"
 	"runtime"
-	"sync"
 )
 
 var sink int
@@ -12,13 +11,35 @@ func cleanup() {
 	sink++
 }
 
-func f(wg *sync.WaitGroup) {
-	defer wg.Done()
-	defer cleanup()
+func f() {
 	w := 0
+	defer write(&w)
+	if os.Args[1] == "recover-owner" {
+		defer catch()
+	}
+	defer cleanup()
 
 	g(1000, &w) // Position 0
-	runtime.Goexit()
+	inner(&w)
+	write(&w)
+}
+
+func write(p *int) {
+	*p++
+}
+
+func catch() { recover() }
+
+func inner(p *int) {
+	if os.Args[1] == "recover-inner" {
+		defer catch()
+	}
+	defer write(p)
+	defer cleanup()
+	if os.Args[1] == "goexit" {
+		runtime.Goexit()
+	}
+	panic("unwind")
 }
 
 func g(cnt int, p *int) {
@@ -30,9 +51,6 @@ func g(cnt int, p *int) {
 }
 
 func main() {
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go f(&wg)
-	wg.Wait()
-	fmt.Printf("done %d\n", sink)
+	defer catch()
+	f()
 }

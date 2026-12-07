@@ -2,6 +2,9 @@ package proc
 
 import (
 	"errors"
+	"fmt"
+	"go/ast"
+	"go/token"
 
 	"github.com/go-delve/delve/pkg/astutil"
 	"github.com/go-delve/delve/pkg/logflags"
@@ -28,9 +31,18 @@ import (
 func (t *Target) setStackWatchBreakpoints(scope *EvalScope, watchpoint *Breakpoint) error {
 	// Watchpoint Out-of-scope Sentinel
 
-	woos := func(_ Thread, _ *Target) (bool, error) {
-		t.Breakpoints().WatchOutOfScope = append(t.Breakpoints().WatchOutOfScope, watchpoint)
-		return true, nil
+	setOutOfScope := func(pc uint64, cond ast.Expr) error {
+		bp, err := t.SetBreakpoint(0, pc, WatchOutOfScopeBreakpoint, cond)
+		if err != nil {
+			return err
+		}
+		bl := bp.Breaklets[len(bp.Breaklets)-1]
+		bl.watchpoint = watchpoint
+		bl.callback = func(_ Thread, _ *Target) (bool, error) {
+			t.Breakpoints().WatchOutOfScope = append(t.Breakpoints().WatchOutOfScope, watchpoint)
+			return true, nil
+		}
+		return nil
 	}
 
 	topframe, retframe, err := topframe(t, scope.g, nil)
@@ -41,36 +53,40 @@ func (t *Target) setStackWatchBreakpoints(scope *EvalScope, watchpoint *Breakpoi
 	sameGCond := sameGoroutineCondition(scope.BinInfo, scope.g, 0)
 	retFrameCond := astutil.And(sameGCond, frameoffCondition(&retframe))
 
-	var deferpc uint64
-	if topframe.TopmostDefer != nil {
-		_, _, deferfn := topframe.TopmostDefer.DeferredFunc(t)
-		if deferfn != nil {
-			var err error
-			deferpc, err = FirstPCAfterPrologue(t, deferfn, false)
-			if err != nil {
-				return err
-			}
-		}
-	}
-	if deferpc != 0 && deferpc != topframe.Current.PC {
-		deferbp, err := t.SetBreakpoint(0, deferpc, WatchOutOfScopeBreakpoint, sameGCond)
-		if err != nil {
-			return err
-		}
-		deferbreaklet := deferbp.Breaklets[len(deferbp.Breaklets)-1]
-		deferbreaklet.checkPanicCall = true
-		deferbreaklet.watchpoint = watchpoint
-		deferbreaklet.callback = woos
-	}
-
-	retbp, err := t.SetBreakpoint(0, retframe.Current.PC, WatchOutOfScopeBreakpoint, retFrameCond)
+	// Goexit runs all defers before calling goexit1. Any of those defers
+	// may still write to the watched variable, even in the owning frame.
+	exitpcs, err := findCalls(t, "runtime.Goexit", "runtime.goexit1")
 	if err != nil {
 		return err
 	}
+	for _, pc := range exitpcs {
+		if err := setOutOfScope(pc, sameGCond); err != nil {
+			return err
+		}
+	}
 
-	retbreaklet := retbp.Breaklets[len(retbp.Breaklets)-1]
-	retbreaklet.watchpoint = watchpoint
-	retbreaklet.callback = woos
+	// Recovery can bypass the return breakpoint. Just before recovery calls
+	// gogo, g.sched.sp is the SP that will be restored. Only expire the
+	// watchpoint if recovery actually discards the watched frame. Compare
+	// offsets from stack.hi so the check survives stack copies.
+	recoverpcs, err := findCalls(t, "runtime.recovery", "runtime.gogo")
+	if err != nil {
+		return err
+	}
+	curg := astutil.PkgVar("runtime", "curg")
+	sp := astutil.Sel(astutil.Sel(curg, "sched"), "sp")
+	hi := astutil.Sel(astutil.Sel(curg, "stack"), "hi")
+	cfa := &ast.BinaryExpr{X: hi, Op: token.SUB, Y: astutil.Int(-topframe.FrameOffset())}
+	unwound := &ast.BinaryExpr{X: sp, Op: token.GEQ, Y: cfa}
+	for _, pc := range recoverpcs {
+		if err := setOutOfScope(pc, astutil.And(sameGCond, unwound)); err != nil {
+			return err
+		}
+	}
+
+	if err := setOutOfScope(retframe.Current.PC, retFrameCond); err != nil {
+		return err
+	}
 
 	if recorded, _ := t.recman.Recorded(); recorded && retframe.Current.Fn != nil {
 		// Must also set a breakpoint on the call instruction immediately
@@ -82,13 +98,9 @@ func (t *Target) setStackWatchBreakpoints(scope *EvalScope, watchpoint *Breakpoi
 		}
 		for i, instr := range callerText {
 			if instr.Loc.PC == retframe.Current.PC && i > 0 {
-				retbp2, err := t.SetBreakpoint(0, callerText[i-1].Loc.PC, WatchOutOfScopeBreakpoint, retFrameCond)
-				if err != nil {
+				if err := setOutOfScope(callerText[i-1].Loc.PC, retFrameCond); err != nil {
 					return err
 				}
-				retbreaklet2 := retbp2.Breaklets[len(retbp2.Breaklets)-1]
-				retbreaklet2.watchpoint = watchpoint
-				retbreaklet2.callback = woos
 				break
 			}
 		}
@@ -117,6 +129,29 @@ func (t *Target) setStackWatchBreakpoints(scope *EvalScope, watchpoint *Breakpoi
 	}
 
 	return nil
+}
+
+// findCalls returns the PCs of direct calls from caller to callee.
+func findCalls(t *Target, caller, callee string) ([]uint64, error) {
+	fn := t.BinInfo().lookupOneFunc(caller)
+	if fn == nil {
+		// The linker can omit unused runtime functions (notably Goexit).
+		return nil, nil
+	}
+	text, err := Disassemble(t.Memory(), nil, t.Breakpoints(), t.BinInfo(), fn.Entry, fn.End)
+	if err != nil {
+		return nil, err
+	}
+	var pcs []uint64
+	for _, instr := range text {
+		if instr.IsCall() && instr.DestLoc != nil && instr.DestLoc.Fn != nil && instr.DestLoc.Fn.Name == callee {
+			pcs = append(pcs, instr.Loc.PC)
+		}
+	}
+	if len(pcs) == 0 {
+		return nil, fmt.Errorf("could not find call to %s in %s", callee, caller)
+	}
+	return pcs, nil
 }
 
 // clearStackWatchBreakpoints clears all accessory breakpoints for
