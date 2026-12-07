@@ -98,13 +98,19 @@ If the contents of the interface variable are a struct or a pointer to struct th
 2
 ```
 
-# Specifying package paths
+# Specifying package paths and type names
 
 Packages with the same name can be disambiguated by using the full package path. For example, if the application imports two packages, `some/package` and `some/other/package`, both defining a variable `A`, the two variables can be accessed using this syntax:
 
 ```
 (dlv) p "some/package".A
 (dlv) p "some/other/package".A
+```
+
+The same goes for type names used in casts. If a type cast produces `no type entry found`, quote the complete type name:
+
+```
+(dlv) p *("*some/package.Type")(0xc82000a440)
 ```
 
 # Pointers in Cgo
