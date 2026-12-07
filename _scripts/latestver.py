@@ -22,6 +22,8 @@ ver = sys.argv[1]
 d = json.loads(urllib.request.urlopen('https://go.dev/dl/?mode=json&include=all').read())
 ds = sorted(d, reverse=True, key=lambda it: splitver(it['version'][2:]))
 for x in ds:
-	if x['version'][:len(ver)] == ver:
-		print(x['version'])
-		exit(0)
+	version = x['version']
+	if version == ver or version.startswith((ver + '.', ver + 'rc', ver + 'beta')):
+		print(version)
+		sys.exit(0)
+sys.exit(f"No Go release matches {ver}")
