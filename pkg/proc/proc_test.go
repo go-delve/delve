@@ -1523,6 +1523,7 @@ func BenchmarkStacktrace(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
+			p.ClearCaches()
 			_, err := proc.GoroutineStacktrace(p, g, 600, 0)
 			if err != nil {
 				b.Fatal(err)

@@ -133,6 +133,18 @@ func (regs *DwarfRegisters) ClearRegisters() {
 	}
 }
 
+// Copy returns a copy of regs with its own register slice after loading
+// any deferred registers, so AddReg on the copy does not affect regs.
+func (regs *DwarfRegisters) Copy() DwarfRegisters {
+	regs.loadMore()
+	out := *regs
+	if regs.regs != nil {
+		out.regs = make([]*DwarfRegister, len(regs.regs))
+		copy(out.regs, regs.regs)
+	}
+	return out
+}
+
 func DwarfRegisterFromUint64(v uint64) *DwarfRegister {
 	return &DwarfRegister{Uint64Val: v}
 }

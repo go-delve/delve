@@ -380,6 +380,7 @@ func (t *Target) SetNextExecutionPoint(addr uint64) error {
 		return err
 	}
 
+	t.ClearCaches()
 	t.selectedGoroutine, _ = GetG(t.CurrentThread())
 	return nil
 }
