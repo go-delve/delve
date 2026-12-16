@@ -506,6 +506,142 @@ func TestParse_ValidEdgeCases(t *testing.T) {
 	}
 }
 
+func TestParse_EHFrameZeroTerminator(t *testing.T) {
+	t.Parallel()
+	const ehAddr = uint64(0x500000)
+
+	buildEHPrefix := func(order binary.ByteOrder) ([]byte, int, int) {
+		cieBody := []byte{1, 'z', 'R', 0, 1, 0x78, 16, 1, byte(ptrEncSdata4 | ptrEncPCRel), 0x0c, 0x07, 0x08}
+		cie := buildEntry(order, 0, cieBody)
+
+		fde1Start := len(cie)
+		var fde1Body []byte
+		fde1Body = appendPtr(fde1Body, order, ptrEncSdata4|ptrEncPCRel, 8, negU64(-0x100))
+		fde1Body = appendPtr(fde1Body, order, ptrEncSdata4, 8, 0x40)
+		fde1Body = append(fde1Body, 0, 0x41)
+		fde1 := buildEntry(order, uint32(fde1Start+4), fde1Body)
+
+		fde2Start := len(cie) + len(fde1)
+		var fde2Body []byte
+		fde2Body = appendPtr(fde2Body, order, ptrEncSdata4|ptrEncPCRel, 8, 0x200)
+		fde2Body = appendPtr(fde2Body, order, ptrEncSdata4, 8, 0x60)
+		fde2Body = append(fde2Body, 0, 0x42)
+		fde2 := buildEntry(order, uint32(fde2Start+4), fde2Body)
+
+		var sec []byte
+		sec = append(sec, cie...)
+		sec = append(sec, fde1...)
+		sec = append(sec, fde2...)
+		sec = append(sec, 0, 0, 0, 0) // zero-length terminator
+		return sec, fde1Start + 8, fde2Start + 8
+	}
+
+	le := binary.LittleEndian
+	extraCIE := buildEntry(le, 0, []byte{1, 'z', 'R', 0, 1, 0x78, 16, 1, byte(ptrEncSdata4 | ptrEncPCRel)})
+	extraFDEBody := appendPtr(nil, le, ptrEncSdata4|ptrEncPCRel, 8, 0x300)
+	extraFDEBody = appendPtr(extraFDEBody, le, ptrEncSdata4, 8, 0x20)
+	extraFDEBody = append(extraFDEBody, 0)
+	extraFDE := buildEntry(le, uint32(len(extraCIE)+4), extraFDEBody)
+
+	trailingCases := []struct {
+		name     string
+		order    binary.ByteOrder
+		trailing []byte
+	}{
+		{"truncated_1_byte", le, []byte{0x01}},
+		{"truncated_3_bytes", le, []byte{0x01, 0x02, 0x03}},
+		{"huge_length", le, []byte{0xff, 0x00, 0x00, 0x01, 0xde, 0xad}},
+		{"small_length", le, []byte{0x01, 0x00, 0x00, 0x00, 0xaa, 0xbb, 0xcc, 0xdd}},
+		{"64bit_marker", le, []byte{0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0}},
+		{"corrupt_cie_ptr", le, buildEntry(le, 0xdeadbeef, make([]byte, 16))},
+		{"valid_entries_after_terminator", le, append(append([]byte{}, extraCIE...), extraFDE...)},
+		{"big_endian_trailing_garbage", binary.BigEndian, []byte{0x00, 0x00, 0x00, 0x20, 0xde, 0xad}},
+	}
+
+	for _, tc := range trailingCases {
+		t.Run(tc.name, func(t *testing.T) {
+			prefix, fde1BodyOff, fde2BodyOff := buildEHPrefix(tc.order)
+			data := append(prefix, tc.trailing...)
+
+			pctx := parseContext{
+				order:        tc.order,
+				littleEndian: tc.order == binary.LittleEndian,
+				ptrSize:      8,
+				ehFrameAddr:  ehAddr,
+				lastCIEOff:   -1,
+			}
+			if got := pctx.countFDEs(data); got != 2 {
+				t.Fatalf("countFDEs() = %d, want 2", got)
+			}
+
+			fdes, err := Parse(data, tc.order, 0, 8, ehAddr)
+			if err != nil {
+				t.Fatalf("Parse() unexpected error: %v", err)
+			}
+			if len(fdes) != 2 {
+				t.Fatalf("got %d FDEs, want 2", len(fdes))
+			}
+			if cap(fdes) != 2 {
+				t.Fatalf("cap(fdes) = %d, want 2", cap(fdes))
+			}
+
+			wantBegin0 := ehAddr + uint64(fde1BodyOff) - 0x100
+			if fdes[0].Begin() != wantBegin0 || fdes[0].End() != wantBegin0+0x40 {
+				t.Fatalf("FDE[0] = [%#x, %#x), want [%#x, %#x)", fdes[0].Begin(), fdes[0].End(), wantBegin0, wantBegin0+0x40)
+			}
+			wantBegin1 := ehAddr + uint64(fde2BodyOff) + 0x200
+			if fdes[1].Begin() != wantBegin1 || fdes[1].End() != wantBegin1+0x60 {
+				t.Fatalf("FDE[1] = [%#x, %#x), want [%#x, %#x)", fdes[1].Begin(), fdes[1].End(), wantBegin1, wantBegin1+0x60)
+			}
+		})
+	}
+
+	t.Run("terminator_only_with_trailing_garbage", func(t *testing.T) {
+		data := []byte{0, 0, 0, 0, 0xde, 0xad, 0xbe, 0xef}
+		pctx := parseContext{order: le, littleEndian: true, ptrSize: 8, ehFrameAddr: ehAddr, lastCIEOff: -1}
+		if got := pctx.countFDEs(data); got != 0 {
+			t.Fatalf("countFDEs() = %d, want 0", got)
+		}
+		fdes, err := Parse(data, le, 0, 8, ehAddr)
+		if err != nil {
+			t.Fatalf("Parse() unexpected error: %v", err)
+		}
+		if fdes == nil || len(fdes) != 0 {
+			t.Fatalf("got %v, want empty non-nil FrameDescriptionEntries", fdes)
+		}
+	})
+
+	t.Run("debug_frame_continues_past_zero_padding", func(t *testing.T) {
+		cie := buildEntry(le, 0xffffffff, []byte{3, 0, 1, 0x7c, 16})
+		fdeBody := appendPtr(nil, le, ptrEncAbs, 8, 0x1000)
+		fdeBody = appendPtr(fdeBody, le, ptrEncAbs, 8, 0x20)
+		fde1 := buildEntry(le, 0, fdeBody)
+		fde2Body := appendPtr(nil, le, ptrEncAbs, 8, 0x2000)
+		fde2Body = appendPtr(fde2Body, le, ptrEncAbs, 8, 0x30)
+		fde2 := buildEntry(le, 0, fde2Body)
+
+		var sec []byte
+		sec = append(sec, cie...)
+		sec = append(sec, fde1...)
+		sec = append(sec, 0, 0, 0, 0) // zero padding between entries in .debug_frame
+		sec = append(sec, fde2...)
+
+		fdes, err := Parse(sec, le, 0, 8, 0)
+		if err != nil {
+			t.Fatalf("Parse(.debug_frame) unexpected error: %v", err)
+		}
+		if len(fdes) != 2 || fdes[0].Begin() != 0x1000 || fdes[1].Begin() != 0x2000 {
+			t.Fatalf("unexpected .debug_frame FDEs: len=%d", len(fdes))
+		}
+
+		// Trailing malformed bytes after zero padding in .debug_frame must still error.
+		malformed := append(append([]byte{}, sec...), 0x00, 0x00, 0x00, 0x00, 0xde, 0xad)
+		if _, err := Parse(malformed, le, 0, 8, 0); err == nil {
+			t.Fatal("Parse(.debug_frame) with trailing malformed bytes returned nil error, want error")
+		}
+	})
+}
+
 func TestParse_MalformedAndTruncated(t *testing.T) {
 	t.Parallel()
 	le := binary.LittleEndian
@@ -526,6 +662,7 @@ func TestParse_MalformedAndTruncated(t *testing.T) {
 		{"length_2_underflow", []byte{2, 0, 0, 0, 0, 0, 0, 0}, 8, 0},
 		{"length_3_underflow", []byte{3, 0, 0, 0, 0, 0, 0, 0}, 8, 0},
 		{"length_64bit_dwarf", []byte{0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0}, 8, 0},
+		{"length_64bit_dwarf_eh", []byte{0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0}, 8, 0x1000},
 		{"length_gt_remaining_cieid", []byte{4, 0, 0, 0, 0xff, 0xff}, 8, 0},
 		{"length_gt_remaining_body", []byte{20, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 3, 0}, 8, 0},
 		{"unknown_cie_id_debug", buildEntry(le, 0x40, make([]byte, 16)), 8, 0},

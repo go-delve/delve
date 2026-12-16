@@ -66,7 +66,10 @@ func Parse(data []byte, order binary.ByteOrder, staticBase uint64, ptrSize int, 
 		length := pctx.uint32(data[off : off+4])
 		off += 4
 		if length == 0 {
-			// ZERO terminator
+			// In .eh_frame a zero-length record terminates the table.
+			if pctx.parsingEHFrame() {
+				break
+			}
 			continue
 		}
 		if length == 0xffffffff {
@@ -152,6 +155,9 @@ func (ctx *parseContext) countFDEs(data []byte) int {
 		length := ctx.uint32(data[off : off+4])
 		off += 4
 		if length == 0 {
+			if ctx.parsingEHFrame() {
+				break
+			}
 			continue
 		}
 		if length == 0xffffffff || length < 4 || uint64(length) > uint64(len(data)-off) {
