@@ -126,7 +126,7 @@ func ThreadStacktrace(tgt *Target, thread Thread, depth int) ([]Stackframe, erro
 		}
 		so := thread.BinInfo().PCToImage(regs.PC())
 		dwarfRegs := *(thread.BinInfo().Arch.RegistersToDwarfRegisters(so.StaticBase, regs))
-		dwarfRegs.ChangeFunc = thread.SetReg
+		dwarfRegs.ChangeFunc = setRegClearStackCache(tgt, thread)
 		it := newStackIterator(tgt, thread.BinInfo(), thread.ProcessMemory(), dwarfRegs, 0, nil, 0)
 		frames, err := it.stacktrace(depth, nil)
 		if err != nil {
@@ -148,7 +148,7 @@ func goroutineStackIterator(tgt *Target, g *G, opts StacktraceOptions) (*stackIt
 		}
 		so := bi.PCToImage(regs.PC())
 		dwarfRegs := *(bi.Arch.RegistersToDwarfRegisters(so.StaticBase, regs))
-		dwarfRegs.ChangeFunc = g.Thread.SetReg
+		dwarfRegs.ChangeFunc = setRegClearStackCache(tgt, g.Thread)
 		return newStackIterator(
 			tgt, bi, g.variable.mem,
 			dwarfRegs,
@@ -180,11 +180,11 @@ const (
 // GoroutineStacktrace returns the stack trace for a goroutine.
 // Note the locations in the array are return addresses not call addresses.
 func GoroutineStacktrace(tgt *Target, g *G, depth int, opts StacktraceOptions) ([]Stackframe, error) {
+	var threadID int
+	if g.Thread != nil {
+		threadID = g.Thread.ThreadID()
+	}
 	if opts == 0 {
-		var threadID int
-		if g.Thread != nil {
-			threadID = g.Thread.ThreadID()
-		}
 		if cachedStack := tgt.scache.get(g.ID, threadID); cachedStack != nil {
 			frames, err := cachedStack.it.stacktrace(depth, cachedStack.frames)
 			if err != nil {
@@ -206,7 +206,7 @@ func GoroutineStacktrace(tgt *Target, g *G, depth int, opts StacktraceOptions) (
 		g.readDefers(frames)
 	}
 	if opts == 0 {
-		tgt.scache.put(g.ID, 0, it, frames)
+		tgt.scache.put(g.ID, threadID, it, frames)
 	}
 	return frames, nil
 }
@@ -440,7 +440,7 @@ func (it *stackIterator) stacktrace(depth int, initialFrames []Stackframe) ([]St
 	var frames []Stackframe
 	if len(initialFrames) > 0 {
 		frames = initialFrames
-		if len(frames) >= depth+1 {
+		if len(frames) >= depth+1 || it.atend || it.err != nil {
 			return frames, nil
 		}
 	} else {
@@ -481,6 +481,7 @@ func (it *stackIterator) stacktraceFunc(callback func(Stackframe) bool) {
 			return
 		}
 		it.top = true
+		it.opts &^= StacktraceG
 	}
 	for it.Next() {
 		if !it.appendInlineCalls(callback, it.Frame()) {
@@ -1060,6 +1061,7 @@ func (d *Defer) EvalScope(t *Target, thread Thread) (*EvalScope, error) {
 	// The arguments are stored immediately after the defer header struct, i.e.
 	// addr+sizeof(_defer).
 
+	scope.Regs = scope.Regs.Copy()
 	if !bi.Arch.usesLR {
 		// On architectures that don't have a link register CFA is always the address of the first
 		// argument, that's what we use for the value of CFA.
@@ -1067,13 +1069,13 @@ func (d *Defer) EvalScope(t *Target, thread Thread) (*EvalScope, error) {
 		// the space occupied by pushing the return address on the stack during the
 		// CALL.
 		scope.Regs.CFA = (int64(d.variable.Addr) + d.variable.RealType.Common().ByteSize)
-		scope.Regs.Reg(scope.Regs.SPRegNum).Uint64Val = uint64(scope.Regs.CFA - int64(bi.Arch.PtrSize()))
+		scope.Regs.AddReg(scope.Regs.SPRegNum, op.DwarfRegisterFromUint64(uint64(scope.Regs.CFA-int64(bi.Arch.PtrSize()))))
 	} else {
 		// On architectures that have a link register CFA and SP have the same
 		// value but the address of the first argument is at CFA+ptrSize so we set
 		// CFA to the start of the argument frame minus one pointer size.
 		scope.Regs.CFA = int64(d.variable.Addr) + d.variable.RealType.Common().ByteSize - int64(bi.Arch.PtrSize())
-		scope.Regs.Reg(scope.Regs.SPRegNum).Uint64Val = uint64(scope.Regs.CFA)
+		scope.Regs.AddReg(scope.Regs.SPRegNum, op.DwarfRegisterFromUint64(uint64(scope.Regs.CFA)))
 	}
 
 	rdr := scope.Fn.cu.image.dwarfReader
@@ -1338,4 +1340,14 @@ func limitframes(frames []Stackframe, n int) []Stackframe {
 		return frames
 	}
 	return frames[:n]
+}
+
+func setRegClearStackCache(tgt *Target, thread Thread) op.RegisterChangeFunc {
+	return func(regNum uint64, reg *op.DwarfRegister) error {
+		err := thread.SetReg(regNum, reg)
+		if err == nil && tgt != nil {
+			clear(tgt.scache.m)
+		}
+		return err
+	}
 }

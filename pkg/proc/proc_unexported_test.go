@@ -1,10 +1,13 @@
 package proc
 
 import (
+	"bytes"
 	"encoding/binary"
 	"testing"
 
 	"github.com/go-delve/delve/pkg/dwarf/frame"
+	"github.com/go-delve/delve/pkg/dwarf/op"
+	"github.com/go-delve/delve/pkg/dwarf/regnum"
 )
 
 func TestDefCFAExpressionValue(t *testing.T) {
@@ -124,5 +127,90 @@ func TestConvertInt(t *testing.T) {
 		if out != tc.tgt {
 			t.Errorf("expected=%#016x got=%#016x\n", tc.tgt, out)
 		}
+	}
+}
+
+// WrapGMemory replaces g's underlying memory reader with wrap(mem) for testing.
+func WrapGMemory(g *G, wrap func(MemoryReadWriter) MemoryReadWriter) {
+	g.variable.mem = wrap(g.variable.mem)
+}
+
+type fakeFPRegs struct {
+	Registers
+	sliceFn func(floatingPoint bool) ([]Register, error)
+}
+
+func (r fakeFPRegs) Slice(floatingPoint bool) ([]Register, error) {
+	return r.sliceFn(floatingPoint)
+}
+
+func TestLoadMoreDwarfRegistersIdempotent(t *testing.T) {
+	xmm := bytes.Repeat([]byte{0x11}, 16)
+	ymm := bytes.Repeat([]byte{0x22}, 16)
+	zmm := bytes.Repeat([]byte{0x33}, 32)
+
+	for _, tc := range []struct {
+		name   string
+		avx512 bool
+		reuse  bool
+	}{
+		{"AVX/reused", false, true},
+		{"AVX/fresh", false, false},
+		{"AVX512/reused", true, true},
+		{"AVX512/fresh", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			makeSlice := func() []Register {
+				var out []Register
+				out = AppendBytesRegister(out, "XMM0", append([]byte(nil), xmm...))
+				out = AppendBytesRegister(out, "YMM0", append([]byte(nil), ymm...))
+				if tc.avx512 {
+					out = AppendBytesRegister(out, "ZMM0", append([]byte(nil), zmm...))
+				}
+				return out
+			}
+			var cached []Register
+			if tc.reuse {
+				cached = makeSlice()
+			}
+			regs := fakeFPRegs{
+				sliceFn: func(floatingPoint bool) ([]Register, error) {
+					if !floatingPoint {
+						return nil, nil
+					}
+					if tc.reuse {
+						return cached, nil
+					}
+					return makeSlice(), nil
+				},
+			}
+
+			want := append(append([]byte(nil), xmm...), ymm...)
+			if tc.avx512 {
+				want = append(want, zmm...)
+			}
+
+			checkXMM0 := func(label string, got *op.DwarfRegister) {
+				t.Helper()
+				if got == nil || !bytes.Equal(got.Bytes, want) {
+					var gotBytes []byte
+					if got != nil {
+						gotBytes = got.Bytes
+					}
+					t.Fatalf("%s: got len=%d %x, want len=%d %x", label, len(gotBytes), gotBytes, len(want), want)
+				}
+			}
+
+			// Trigger loadMore on a value copy first (as in FrameToScope), then again
+			// on the original DwarfRegisters, and also on a fresh DwarfRegisters built
+			// from the same Registers instance.
+			dr := amd64RegistersToDwarfRegisters(0, regs)
+			valCopy := *dr
+			checkXMM0("first loadMore", valCopy.Reg(regnum.AMD64_XMM0))
+			cp := dr.Copy()
+			checkXMM0("second loadMore", cp.Reg(regnum.AMD64_XMM0))
+			dr2 := amd64RegistersToDwarfRegisters(0, regs)
+			checkXMM0("second DwarfRegisters", dr2.Reg(regnum.AMD64_XMM0))
+		})
 	}
 }
