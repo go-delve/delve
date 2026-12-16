@@ -2088,6 +2088,13 @@ func runEditor(args ...string) error {
 	return cmd.Run()
 }
 
+// viArgs returns the arguments used to open file at lineno in vi, vim or
+// nvim. The "--" stops option parsing, so a file name that starts with "-"
+// or "+" is not interpreted as an option or an ex command.
+func viArgs(file string, lineno int) []string {
+	return []string{fmt.Sprintf("+%d", lineno), "--", file}
+}
+
 func edit(t *Term, ctx callContext, args string) error {
 	file, lineno, _, err := getLocation(t, ctx, args, false)
 	if err != nil {
@@ -2105,7 +2112,7 @@ func edit(t *Term, ctx callContext, args string) error {
 	case "hx":
 		return runEditor(fmt.Sprintf("%s:%d", file, lineno))
 	case "vi", "vim", "nvim":
-		return runEditor(fmt.Sprintf("+%d", lineno), file)
+		return runEditor(viArgs(file, lineno)...)
 	default:
 		return runEditor(fmt.Sprintf("+%d", lineno), file)
 	}

@@ -2071,3 +2071,20 @@ func TestDeleteAlias(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestViArgs(t *testing.T) {
+	tests := []struct {
+		file   string
+		lineno int
+		out    []string
+	}{
+		{"/home/user/main.go", 12, []string{"+12", "--", "/home/user/main.go"}},
+		{"+!touch /tmp/marker", 3, []string{"+3", "--", "+!touch /tmp/marker"}},
+		{"-c:!id", 1, []string{"+1", "--", "-c:!id"}},
+	}
+	for _, tc := range tests {
+		if out := viArgs(tc.file, tc.lineno); !slices.Equal(out, tc.out) {
+			t.Errorf("viArgs(%q, %d) = %q, want %q", tc.file, tc.lineno, out, tc.out)
+		}
+	}
+}
