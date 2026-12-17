@@ -749,6 +749,18 @@ func (it *stackIterator) advanceRegsDWARF() (callFrameRegs op.DwarfRegisters, re
 	// $GDB_SOURCE/dwarf2/frame.c
 	callFrameRegs.AddReg(callFrameRegs.SPRegNum, cfareg)
 
+	readLRFromCFA := false
+	if fn := it.frame.Call.Fn; it.bi.Arch.usesLR && fn != nil && fn.Name == "runtime.sigpanic" {
+		lr := it.regs.LRRegNum
+		if !it.bi.Arch.useSigpanicLR || framectx.RetAddrReg != lr || it.regs.Reg(lr) == nil {
+			readLRFromCFA = true
+		} else if framectx.Regs[lr].Rule == frame.RuleSameVal {
+			// preparePanic saves LR at sigpanic's CFA before replacing it
+			// with the fault PC. Framed functions have their own saved LR.
+			framectx.Regs[lr] = frame.DWRule{Rule: frame.RuleOffset, Offset: it.frame.Regs.CFA - it.regs.CFA}
+		}
+	}
+
 	for i, regRule := range framectx.Regs {
 		if logflags.Stack() {
 			logger.Debugf("\t%s rule %s ", it.bi.Arch.RegnumToString(i), ruleString(&regRule, it.bi.Arch.RegnumToString))
@@ -769,15 +781,8 @@ func (it *stackIterator) advanceRegsDWARF() (callFrameRegs op.DwarfRegisters, re
 				it.err = err
 			} else {
 				ret = reg.Uint64Val
-				// On systems which use a link register to store the return address of a function,
-				// certain leaf functions may not have correct DWARF information present in the
-				// .debug_frame FDE when unwinding after a fatal signal. This is due to the fact
-				// that runtime.sigpanic inserts a frame to make it look like the function which
-				// triggered the signal called runtime.sigpanic directly, making the value of the
-				// link register unreliable. Instead, treat it as a non-leaf function and read the
-				// return address from the stack. For more details, see:
-				// https://github.com/golang/go/issues/63862#issuecomment-1802672629.
-				if it.frame.Call.Fn != nil && it.frame.Call.Fn.Name == "runtime.sigpanic" && it.bi.Arch.usesLR {
+				if readLRFromCFA {
+					// See https://github.com/golang/go/issues/63862#issuecomment-1802672629.
 					buf := make([]byte, 8)
 					_, err := it.mem.ReadMemory(buf, uint64(it.regs.CFA))
 					if err != nil {
