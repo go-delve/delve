@@ -44,6 +44,7 @@ func ARM64Arch(goos string) *Arch {
 		inhibitStepInto:                  func(*BinaryInfo, uint64) bool { return false },
 		asmDecode:                        arm64AsmDecode,
 		usesLR:                           true,
+		useSigpanicLR:                    goos == "darwin" || goos == "linux",
 		PCRegNum:                         regnum.ARM64_PC,
 		SPRegNum:                         regnum.ARM64_SP,
 		ContextRegNum:                    regnum.ARM64_X0 + 26,
