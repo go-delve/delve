@@ -338,10 +338,6 @@ func MustSupportFunctionCalls(t *testing.T, testBackend string) {
 		t.Skip("this version of Go does not support function calls")
 	}
 
-	if runtime.GOOS == "darwin" && testBackend == "native" {
-		t.Skip("this backend does not support function calls")
-	}
-
 	if runtime.GOARCH == "386" || runtime.GOARCH == "riscv64" {
 		t.Skip(fmt.Errorf("%s does not support FunctionCall for now", runtime.GOARCH))
 	}

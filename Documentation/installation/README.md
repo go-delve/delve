@@ -78,14 +78,3 @@ You might also need to add your user to the developer group:
 ```
 sudo dscl . append /Groups/_developer GroupMembership $(whoami)
 ```
-
-## Compiling macOS native backend
-
-You do not need the macOS native backend and it [has known problems](https://github.com/go-delve/delve/issues/1112). If you still want to build it:
-
-1. Run `xcode-select --install`
-2. On macOS 10.14 manually install the legacy include headers by running `/Library/Developer/CommandLineTools/Packages/macOS_SDK_headers_for_macOS_10.14.pkg`
-3. Clone the repo into `$GOPATH/src/github.com/go-delve/delve`
-4. Run `make install` in that directory (on some versions of macOS this requires being root, the first time you run it, to install a new certificate)
-
-The makefile will take care of creating and installing a self-signed certificate automatically.
