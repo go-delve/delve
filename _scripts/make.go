@@ -2,14 +2,11 @@ package main
 
 import (
 	"fmt"
-	"io"
 	"log"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/go-delve/delve/pkg/goversion"
@@ -33,12 +30,6 @@ func NewMakeCommands() *cobra.Command {
 		Short: "make script for delve.",
 	}
 
-	RootCommand.AddCommand(&cobra.Command{
-		Use:   "check-cert",
-		Short: "Check certificate for macOS.",
-		Run:   checkCertCmd,
-	})
-
 	buildCmd := &cobra.Command{
 		Use:   "build",
 		Short: "Build delve",
@@ -58,9 +49,6 @@ func NewMakeCommands() *cobra.Command {
 				// Default: goreleaser for consistent local/release builds.
 				execute("goreleaser", "build", "--single-target", "--snapshot", "--clean", "--output", "./dlv")
 			}
-			if runtime.GOOS == "darwin" && os.Getenv("CERT") != "" && canMacnative() && !isCodesigned("./dlv") {
-				codesign("./dlv")
-			}
 		},
 	}
 	Tags = buildCmd.PersistentFlags().StringArray("tags", []string{}, "Build tags")
@@ -74,9 +62,6 @@ func NewMakeCommands() *cobra.Command {
 		Short: "Installs delve",
 		Run: func(cmd *cobra.Command, args []string) {
 			execute("go", "install", tagFlags(false), buildFlags(), DelveMainPackagePath)
-			if runtime.GOOS == "darwin" && os.Getenv("CERT") != "" && canMacnative() && !isCodesigned(installedExecutablePath()) {
-				codesign(installedExecutablePath())
-			}
 		},
 	})
 
@@ -130,41 +115,6 @@ This option can only be specified if testset is basic or a single package.`)
 	})
 
 	return RootCommand
-}
-
-func checkCert() bool {
-	if os.Getenv("CI") != "" {
-		return true
-	}
-	if os.Getenv("NOCERT") != "" {
-		return false
-	}
-	// If we're on OSX make sure the proper CERT env var is set.
-	if runtime.GOOS != "darwin" || os.Getenv("CERT") != "" {
-		return true
-	}
-
-	x := exec.Command("_scripts/gencert.sh")
-	x.Stdout = os.Stdout
-	x.Stderr = os.Stderr
-	x.Env = os.Environ()
-	err := x.Run()
-	if x.ProcessState != nil && !x.ProcessState.Success() {
-		fmt.Printf("An error occurred when generating and installing a new certificate\n")
-		return false
-	}
-	if err != nil {
-		fmt.Printf("An error occurred when generating and installing a new certificate: %v\n", err)
-		return false
-	}
-	os.Setenv("CERT", "dlv-cert")
-	return true
-}
-
-func checkCertCmd(cmd *cobra.Command, args []string) {
-	if !checkCert() {
-		os.Exit(1)
-	}
 }
 
 func strflatten(v []interface{}) []string {
@@ -235,78 +185,8 @@ func getoutput(cmd string, args ...interface{}) string {
 	return string(out)
 }
 
-func isCodesigned(path string) bool {
-	x := exec.Command("codesign", "--verify", path)
-	x.Stdout = io.Discard
-	x.Stderr = io.Discard
-	x.Env = os.Environ()
-	err := x.Run()
-	return err == nil && x.ProcessState != nil && x.ProcessState.Success()
-}
-
-func codesign(path string) {
-	execute("codesign", "-s", os.Getenv("CERT"), path)
-}
-
-func installedExecutablePath() string {
-	if gobin := os.Getenv("GOBIN"); gobin != "" {
-		return filepath.Join(gobin, "dlv")
-	}
-	gopath := strings.Split(getoutput("go", "env", "GOPATH"), ":")
-	return filepath.Join(strings.TrimSpace(gopath[0]), "bin", "dlv")
-}
-
-// canMacnative returns true if we can build the native backend for macOS,
-// i.e. cgo enabled and the legacy SDK headers:
-// https://forums.developer.apple.com/thread/104296
-func canMacnative() bool {
-	if !(runtime.GOOS == "darwin" && runtime.GOARCH == "amd64") {
-		return false
-	}
-	if strings.TrimSpace(getoutput("go", "env", "CGO_ENABLED")) != "1" {
-		return false
-	}
-
-	macOSVersion := strings.Split(strings.TrimSpace(getoutput("/usr/bin/sw_vers", "-productVersion")), ".")
-
-	major, err := strconv.ParseInt(macOSVersion[0], 10, 64)
-	if err != nil {
-		return false
-	}
-	minor, err := strconv.ParseInt(macOSVersion[1], 10, 64)
-	if err != nil {
-		return false
-	}
-
-	typesHeader := "/usr/include/sys/types.h"
-	if major >= 11 || (major == 10 && minor >= 15) {
-		sdkpath := strings.TrimSpace(getoutput("xcrun", "--sdk", "macosx", "--show-sdk-path"))
-		typesHeader = filepath.Join(sdkpath, "usr", "include", "sys", "types.h")
-	}
-	_, err = os.Stat(typesHeader)
-	if err != nil {
-		return false
-	}
-	return true
-}
-
-// prepareMacnative checks if we can build the native backend for macOS and
-// if we can checks the certificate and then returns the -tags flag.
-func prepareMacnative() string {
-	if !canMacnative() {
-		return ""
-	}
-	if !checkCert() {
-		return ""
-	}
-	return "macnative"
-}
-
 func tagFlags(isTest bool) string {
 	var tags []string
-	if mactags := prepareMacnative(); mactags != "" {
-		tags = append(tags, mactags)
-	}
 	if isTest {
 		if runtime.GOOS == "windows" && runtime.GOARCH == "arm64" {
 			tags = append(tags, "exp.winarm64")
@@ -338,17 +218,10 @@ func buildFlags() []string {
 	} else {
 		ldFlags = "-X main.Build=" + buildSHA
 	}
-	if runtime.GOOS == "darwin" && os.Getenv("CERT") != "" {
-		ldFlags = "-s " + ldFlags
-	}
 	return []string{fmt.Sprintf("-ldflags=%s", ldFlags)}
 }
 
 func testFlags() []string {
-	wd, err := os.Getwd()
-	if err != nil {
-		log.Fatal(err)
-	}
 	testFlags := []string{"-count", "1", "-p", "1"}
 	if Verbose {
 		testFlags = append(testFlags, "-v")
@@ -361,15 +234,10 @@ func testFlags() []string {
 	if len(os.Getenv("TEAMCITY_VERSION")) > 0 {
 		testFlags = append(testFlags, "-json")
 	}
-	if runtime.GOOS == "darwin" {
-		testFlags = append(testFlags, "-exec="+wd+"/_scripts/testsign")
-	}
 	return testFlags
 }
 
 func testCmd(cmd *cobra.Command, args []string) {
-	checkCertCmd(nil, nil)
-
 	if TestSet == "" && TestBackend == "" && TestBuildMode == "" {
 		if TestRegex != "" {
 			fmt.Printf("Can not use --test-run without --test-set\n")

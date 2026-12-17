@@ -460,7 +460,7 @@ https://github.com/mozilla/rr
 are:
 
 	default		Uses lldb on macOS, native everywhere else.
-	native		Native backend.
+	native		Native backend (not supported on macOS).
 	lldb		Uses lldb-server or debugserver.
 	rr		Uses mozilla rr (https://github.com/mozilla/rr).
 
