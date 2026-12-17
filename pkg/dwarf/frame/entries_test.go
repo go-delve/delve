@@ -14,12 +14,12 @@ func ptrSizeByRuntimeArch() int {
 
 func TestFDEForPC(t *testing.T) {
 	t.Parallel()
-	frames := newFrameIndex()
-	frames = append(frames,
+	frames := FrameDescriptionEntries{
 		&FrameDescriptionEntry{begin: 10, size: 40},
 		&FrameDescriptionEntry{begin: 50, size: 50},
 		&FrameDescriptionEntry{begin: 100, size: 100},
-		&FrameDescriptionEntry{begin: 300, size: 10})
+		&FrameDescriptionEntry{begin: 300, size: 10},
+	}
 
 	for _, test := range []struct {
 		pc  uint64
@@ -152,7 +152,10 @@ func BenchmarkFDEForPC(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	fdes, _ := Parse(data, binary.BigEndian, 0, ptrSizeByRuntimeArch(), 0)
+	fdes, err := Parse(data, binary.LittleEndian, 0, ptrSizeByRuntimeArch(), 0)
+	if err != nil {
+		b.Fatal(err)
+	}
 
 	for b.Loop() {
 		// bench worst case, exhaustive search

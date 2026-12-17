@@ -65,10 +65,6 @@ func (fde *FrameDescriptionEntry) EstablishFrame(pc uint64) (*FrameContext, erro
 
 type FrameDescriptionEntries []*FrameDescriptionEntry
 
-func newFrameIndex() FrameDescriptionEntries {
-	return make(FrameDescriptionEntries, 0, 1000)
-}
-
 // ErrNoFDEForPC FDE for PC not found error
 type ErrNoFDEForPC struct {
 	PC uint64
