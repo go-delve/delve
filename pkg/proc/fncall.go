@@ -1055,9 +1055,10 @@ func fakeFunctionEntryScope(scope *EvalScope, fn *Function, cfa int64, sp uint64
 	scope.PC = fn.Entry
 	scope.Fn = fn
 	scope.File, scope.Line = scope.BinInfo.EntryLineForFunc(fn)
+	scope.Regs = scope.Regs.Copy()
 	scope.Regs.CFA = cfa
-	scope.Regs.Reg(scope.Regs.SPRegNum).Uint64Val = sp
-	scope.Regs.Reg(scope.Regs.PCRegNum).Uint64Val = fn.Entry
+	scope.Regs.AddReg(scope.Regs.SPRegNum, op.DwarfRegisterFromUint64(sp))
+	scope.Regs.AddReg(scope.Regs.PCRegNum, op.DwarfRegisterFromUint64(fn.Entry))
 
 	fn.cu.image.dwarfReader.Seek(fn.offset)
 	e, err := fn.cu.image.dwarfReader.Next()

@@ -1014,7 +1014,7 @@ func (stack *evalStack) resume(g *G) {
 			cfa := scope.Regs.CFA
 			frameBase := scope.Regs.FrameBase
 			dwarfRegs := *(scope.BinInfo.Arch.RegistersToDwarfRegisters(so.StaticBase, regs))
-			dwarfRegs.ChangeFunc = g.Thread.SetReg
+			dwarfRegs.ChangeFunc = setRegClearStackCache(scope.target, g.Thread)
 			scope.Regs = dwarfRegs
 			scope.Regs.CFA = cfa
 			scope.Regs.FrameBase = frameBase

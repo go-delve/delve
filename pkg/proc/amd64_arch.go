@@ -308,7 +308,7 @@ func loadMoreDwarfRegistersFromSliceFunc(dr *op.DwarfRegisters, regs Registers, 
 					continue
 				}
 				xmmReg := dr.Reg(uint64(xmmIdx))
-				if xmmReg == nil || xmmReg.Bytes == nil {
+				if xmmReg == nil || xmmReg.Bytes == nil || len(xmmReg.Bytes) != len(reg.Reg.Bytes) {
 					continue
 				}
 				nb := make([]byte, 0, len(xmmReg.Bytes)+len(reg.Reg.Bytes))
