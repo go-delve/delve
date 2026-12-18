@@ -1833,6 +1833,13 @@ func TestStaticcheck(t *testing.T) {
 	if ver, ok := goversion.Parse(runtime.Version()); ok && ver.IsDevelBuild() {
 		t.Skip("staticcheck output is not stable on development versions of Go")
 	}
+	// TODO: Remove this skip once staticcheck supports Go 1.28.
+	// The staticcheck pinned in _scripts/test_linux.sh (2026.2.2) is built
+	// against a golang.org/x/tools that cannot read Go 1.28 export data
+	// (iexport format version 6), so analysis fails on any Go 1.28 toolchain.
+	if ver, ok := goversion.Parse(runtime.Version()); ok && ver.Major == 1 && ver.Minor >= 28 {
+		t.Skip("staticcheck does not support Go 1.28 export data yet")
+	}
 	_, err := exec.LookPath("staticcheck")
 	if err != nil {
 		t.Skip("staticcheck not installed")

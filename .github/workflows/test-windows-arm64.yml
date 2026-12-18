@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        go-version: ['1.26', '1.27', 'tip']
+        go-version: ['1.27', '1.28', 'tip']
 
     steps:
       - name: Checkout code

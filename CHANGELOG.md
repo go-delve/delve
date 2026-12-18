@@ -3,6 +3,37 @@
 All notable changes to this project will be documented in this file.
 This project adheres to Semantic Versioning.
 
+## [1.28.0] 2026-12-17
+
+### Added
+
+- Accept an executable path on `dlv attach` and add an optional `program` field for DAP local attach (#4463, @derekparker)
+- Load split DWARF from Darwin dSYM bundles (#4457, @derekparker)
+- Decode AVX-512 ZMM16-ZMM31 registers from XSAVE (#4440, @alexsaezm)
+
+### Fixed
+
+- Make `RPCClient.Disconnect(true)` atomic (#4480, @aarzilli)
+- Use the value of `DW_CFA_def_cfa_expression` instead of dereferencing it (#4476, @derekparker)
+- Keep stack watchpoints active during deferred calls (#4475, @derekparker)
+- Treat `runtime.Goexit` like `runtime.gopanic` for defer breakpoints (#4474, @amstedy)
+- Stop reading truncated compilation units instead of panicking (#4470, @highcloudwind)
+- Fix `g` struct location on Windows for Go 1.28 (#4469, @aarzilli)
+- Report `restart` as unsupported in DAP `noDebug` sessions (#4465, @santhiprakash)
+- Find `gnu_debuglink` files across mount namespaces (#4461, @derekparker)
+- Wrap unary `-` and `^` results to the operand's integer type (#4459, @b84330808)
+- Fix attaching to a non-Go process that has already loaded a Go shared library (#4456, @nacx)
+- Use DWARF trampoline targets when stepping through linker-generated code (#4454, @derekparker)
+- Fix duplicate terminal aliases (#4453, @aarzilli)
+- Fix `cglobal` variable resolution on ppc64le (#4451, @archanaravindar)
+- Add a timeout to expression evaluation (#4449, @aarzilli)
+- Step through ARM64 linker trampolines (#4448, @derekparker)
+
+### Changed
+
+- Remove the unmaintained macOS native backend (macnative) in favor of the default lldb backend (#4487, @derekparker)
+- Miscellaneous improvements to tests, build configuration, and documentation (#4473, #4471, #4468, #4458, #4450, #4442, #4437, @aarzilli, @derekparker, @ginavalent, @larrasket)
+
 ## [1.27.2] 2026-09-08
 
 ### Added
