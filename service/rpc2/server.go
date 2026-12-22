@@ -91,6 +91,18 @@ type RestartOut struct {
 
 // Restart restarts program.
 func (s *RPCServer) Restart(arg RestartIn, cb service.RPCCallback) {
+	s.restart(arg, cb, false)
+}
+
+// RebuildWithTrimpathIn is the request for a single rebuild with -trimpath.
+type RebuildWithTrimpathIn struct{}
+
+// RebuildWithTrimpath applies -trimpath to a single rebuild.
+func (s *RPCServer) RebuildWithTrimpath(_ RebuildWithTrimpathIn, cb service.RPCCallback) {
+	s.restart(RestartIn{}, cb, true)
+}
+
+func (s *RPCServer) restart(arg RestartIn, cb service.RPCCallback, trimpath bool) {
 	close(cb.SetupDoneChan())
 	if s.config.Debugger.AttachPid != 0 {
 		cb.Return(nil, errors.New("cannot restart process Delve did not create"))
@@ -98,7 +110,11 @@ func (s *RPCServer) Restart(arg RestartIn, cb service.RPCCallback) {
 	}
 	var out RestartOut
 	var err error
-	out.DiscardedBreakpoints, err = s.debugger.Restart(arg.Rerecord, arg.Position, arg.ResetArgs, arg.NewArgs, arg.NewRedirects, arg.Rebuild)
+	if trimpath {
+		out.DiscardedBreakpoints, err = s.debugger.RebuildWithTrimpath()
+	} else {
+		out.DiscardedBreakpoints, err = s.debugger.Restart(arg.Rerecord, arg.Position, arg.ResetArgs, arg.NewArgs, arg.NewRedirects, arg.Rebuild)
+	}
 	cb.Return(out, err)
 }
 

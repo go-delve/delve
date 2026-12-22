@@ -84,6 +84,13 @@ func (c *RPCClient) Restart(rebuild bool) ([]api.DiscardedBreakpoint, error) {
 	return out.DiscardedBreakpoints, err
 }
 
+// RebuildWithTrimpath applies -trimpath to a single rebuild.
+func (c *RPCClient) RebuildWithTrimpath() ([]api.DiscardedBreakpoint, error) {
+	out := new(RestartOut)
+	err := c.call("RebuildWithTrimpath", RebuildWithTrimpathIn{}, out)
+	return out.DiscardedBreakpoints, err
+}
+
 func (c *RPCClient) RestartFrom(rerecord bool, pos string, resetArgs bool, newArgs []string, newRedirects [3]string, rebuild bool) ([]api.DiscardedBreakpoint, error) {
 	out := new(RestartOut)
 	err := c.call("Restart", RestartIn{pos, resetArgs, newArgs, rerecord, rebuild, newRedirects}, out)

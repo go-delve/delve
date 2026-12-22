@@ -189,7 +189,11 @@ A list of file redirections can be specified after the new argument list to over
 	>output.txt	redirects the standard output of the target process to output.txt
 	2>error.txt	redirects the standard error of the target process to error.txt
 `},
-		{aliases: []string{"rebuild"}, group: runCmds, cmdFn: c.rebuild, allowedPrefixes: revPrefix, helpMsg: "Rebuild the target executable and restarts it. It does not work if the executable was not built by delve."},
+		{aliases: []string{"rebuild"}, group: runCmds, cmdFn: c.rebuild, allowedPrefixes: revPrefix, helpMsg: `Rebuild the target executable and restart it.
+
+	rebuild [-trimpath]
+
+The target must have been built by Delve. Use -trimpath to apply Go's path trimming to this rebuild only. This option is unavailable when replaying a recording.`},
 		{aliases: []string{"continue", "c"}, group: runCmds, cmdFn: c.cont, allowedPrefixes: revPrefix, helpMsg: `Run until breakpoint or program termination.
 
 	continue [<locspec>]
@@ -1354,11 +1358,29 @@ func printcontextNoState(t *Term) {
 }
 
 func (c *Commands) rebuild(t *Term, ctx callContext, args string) error {
-	if ctx.Prefix == revPrefix {
-		return c.rewind(t, ctx, args)
+	var restart func() ([]api.DiscardedBreakpoint, error)
+	switch args {
+	case "":
+		if ctx.Prefix == revPrefix {
+			return c.rewind(t, ctx, args)
+		}
+		restart = func() ([]api.DiscardedBreakpoint, error) { return t.client.Restart(true) }
+	case "-trimpath":
+		if ctx.Prefix == revPrefix {
+			return errors.New("rebuild -trimpath is unavailable in reverse execution")
+		}
+		client, ok := t.client.(interface {
+			RebuildWithTrimpath() ([]api.DiscardedBreakpoint, error)
+		})
+		if !ok {
+			return errors.New("this debugger client does not support rebuild -trimpath")
+		}
+		restart = client.RebuildWithTrimpath
+	default:
+		return errors.New("usage: rebuild [-trimpath]")
 	}
 	defer t.onStop()
-	discarded, err := t.client.Restart(true)
+	discarded, err := restart()
 	if len(discarded) > 0 {
 		fmt.Fprintf(t.stdout, "not all breakpoints could be restored.")
 	}

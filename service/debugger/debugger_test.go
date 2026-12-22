@@ -1,11 +1,14 @@
 package debugger
 
 import (
+	"debug/buildinfo"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
+	"slices"
 	"strings"
 	"testing"
 
@@ -155,4 +158,75 @@ func TestGuessSubstitutePathMinimalMain(t *testing.T) {
 		map[string]string{
 			"/usr/local/go": "/user/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.23.0.linux-amd64",
 			"/app":          "/user/gohome/go-docker-alpine-remote-debug"})
+}
+
+func TestTrimpathBuildFlags(t *testing.T) {
+	saved := []string{"-C", "some directory", "-trimpath=false", "untouched"}
+	for _, tc := range []struct {
+		name string
+		in   any
+		want string
+		args []string
+	}{
+		{name: "nil", args: []string{"-trimpath"}},
+		{name: "string", in: "-C 'some directory' -trimpath=false", want: "-C 'some directory' -trimpath=false -trimpath"},
+		{name: "slice", in: saved[:3], args: []string{"-C", "some directory", "-trimpath=false", "-trimpath"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := withTrimpathBuildFlags(tc.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.args == nil {
+				if got != tc.want {
+					t.Errorf("flags = %q, want %q", got, tc.want)
+				}
+			} else if args, ok := got.([]string); !ok || !slices.Equal(args, tc.args) {
+				t.Errorf("flags = %q, want %q", got, tc.args)
+			}
+		})
+	}
+	if saved[3] != "untouched" {
+		t.Errorf("saved flags were mutated: %q", saved)
+	}
+}
+
+func TestTrimpathBuilds(t *testing.T) {
+	t.Setenv("GOFLAGS", "")
+	t.Setenv("GOWORK", "off")
+	dir := t.TempDir()
+	for name, contents := range map[string]string{
+		"go.mod":       "module example.com/trimpathfixture\n\ngo 1.18\n",
+		"main.go":      "package main\nfunc main() {}\n",
+		"main_test.go": "package main\nimport \"testing\"\nfunc TestFixture(*testing.T) {}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		build func(string, []string, any) error
+	}{
+		{name: "debug", build: gobuild.GoBuild},
+		{name: "test", build: gobuild.GoTestBuild},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			flags, err := withTrimpathBuildFlags([]string{"-C", dir, "-trimpath=false"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			binary := filepath.Join(dir, tc.name+".exe")
+			if err := tc.build(binary, []string{"."}, flags); err != nil {
+				t.Fatal(err)
+			}
+			info, err := buildinfo.ReadFile(binary)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(info.Settings, (debug.BuildSetting{Key: "-trimpath", Value: "true"})) {
+				t.Errorf("missing -trimpath=true in %v", info.Settings)
+			}
+		})
+	}
 }

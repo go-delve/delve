@@ -76,3 +76,54 @@ func TestExitDetachWithoutKill(t *testing.T) {
 		t.Error("exit -d must detach without killing the process (kill=false)")
 	}
 }
+
+type rebuildTestClient struct {
+	service.Client
+	plain, trimpath int
+}
+
+func (c *rebuildTestClient) Restart(rebuild bool) ([]api.DiscardedBreakpoint, error) {
+	if rebuild {
+		c.plain++
+	}
+	return nil, nil
+}
+
+func (c *rebuildTestClient) RebuildWithTrimpath() ([]api.DiscardedBreakpoint, error) {
+	c.trimpath++
+	return nil, nil
+}
+
+func (c *rebuildTestClient) GetState() (*api.DebuggerState, error) { return nil, nil }
+
+func TestRebuildTrimpath(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		command     string
+		legacy      bool
+		wantError   bool
+		plain, trim int
+	}{
+		{name: "plain", command: "rebuild", plain: 1},
+		{name: "trimpath", command: "rebuild -trimpath", trim: 1},
+		{name: "legacy plain", command: "rebuild", legacy: true, plain: 1},
+		{name: "legacy trimpath", command: "rebuild -trimpath", legacy: true, wantError: true},
+		{name: "unknown flag", command: "rebuild -other", wantError: true},
+		{name: "extra flag", command: "rebuild -trimpath -other", wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &rebuildTestClient{}
+			term := &Term{client: client, cmds: DebugCommands(nil)}
+			if tc.legacy {
+				term.client = struct{ service.Client }{client}
+			}
+			err := term.cmds.Call(tc.command, term)
+			if (err != nil) != tc.wantError {
+				t.Errorf("Call(%q) returned %v, want error: %t", tc.command, err, tc.wantError)
+			}
+			if client.plain != tc.plain || client.trimpath != tc.trim {
+				t.Errorf("plain rebuilds = %d, trimpath rebuilds = %d, want %d and %d", client.plain, client.trimpath, tc.plain, tc.trim)
+			}
+		})
+	}
+}

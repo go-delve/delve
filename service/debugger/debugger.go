@@ -490,11 +490,23 @@ func (d *Debugger) detach(kill bool) error {
 // position. If pos starts with 'c' it's a checkpoint ID, otherwise it's an
 // event number. If resetArgs is true, newArgs will replace the process args.
 func (d *Debugger) Restart(rerecord bool, pos string, resetArgs bool, newArgs []string, newRedirects [3]string, rebuild bool) ([]api.DiscardedBreakpoint, error) {
+	return d.restart(rerecord, pos, resetArgs, newArgs, newRedirects, rebuild, false)
+}
+
+// RebuildWithTrimpath applies -trimpath to a single rebuild.
+func (d *Debugger) RebuildWithTrimpath() ([]api.DiscardedBreakpoint, error) {
+	return d.restart(false, "", false, nil, [3]string{}, true, true)
+}
+
+func (d *Debugger) restart(rerecord bool, pos string, resetArgs bool, newArgs []string, newRedirects [3]string, rebuild, trimpath bool) ([]api.DiscardedBreakpoint, error) {
 	d.targetMutex.Lock()
 	defer d.targetMutex.Unlock()
 
 	recorded, _ := d.target.Recorded()
 	if recorded && !rerecord {
+		if trimpath {
+			return nil, errors.New("rebuild -trimpath is unavailable while replaying a recording")
+		}
 		d.target.ResumeNotify(nil)
 		return nil, d.target.Restart(pos)
 	}
@@ -509,6 +521,20 @@ func (d *Debugger) Restart(rerecord bool, pos string, resetArgs bool, newArgs []
 
 	if !resetArgs && (d.config.Stdout.File != nil || d.config.Stderr.File != nil) {
 		return nil, ErrCanNotRestart
+	}
+
+	buildFlags := d.config.BuildFlags
+	if trimpath {
+		switch d.config.ExecuteKind {
+		case ExecutingGeneratedFile, ExecutingGeneratedTest:
+		default:
+			return nil, errors.New("cannot rebuild a binary")
+		}
+		var err error
+		buildFlags, err = withTrimpathBuildFlags(buildFlags)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	if err := d.detach(true); err != nil {
@@ -526,12 +552,12 @@ func (d *Debugger) Restart(rerecord bool, pos string, resetArgs bool, newArgs []
 	if rebuild {
 		switch d.config.ExecuteKind {
 		case ExecutingGeneratedFile:
-			err = gobuild.GoBuild(d.processArgs[0], d.config.Packages, d.config.BuildFlags)
+			err = gobuild.GoBuild(d.processArgs[0], d.config.Packages, buildFlags)
 			if err != nil {
 				return nil, fmt.Errorf("could not rebuild process: %s", err)
 			}
 		case ExecutingGeneratedTest:
-			err = gobuild.GoTestBuild(d.processArgs[0], d.config.Packages, d.config.BuildFlags)
+			err = gobuild.GoTestBuild(d.processArgs[0], d.config.Packages, buildFlags)
 			if err != nil {
 				return nil, fmt.Errorf("could not rebuild process: %s", err)
 			}
@@ -563,6 +589,19 @@ func (d *Debugger) Restart(rerecord bool, pos string, resetArgs bool, newArgs []
 	})
 	d.target = grp
 	return discarded, nil
+}
+
+func withTrimpathBuildFlags(flags any) (any, error) {
+	switch flags := flags.(type) {
+	case nil:
+		return []string{"-trimpath"}, nil
+	case string:
+		return flags + " -trimpath", nil
+	case []string:
+		return append(slices.Clone(flags), "-trimpath"), nil
+	default:
+		return nil, fmt.Errorf("invalid buildflags type %T", flags)
+	}
 }
 
 // State returns the current state of the debugger.

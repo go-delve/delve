@@ -15,7 +15,7 @@ Command | Description
 [jump](#jump) | Set the next instruction to be executed (EXPERIMENTAL!!!).
 [next](#next) | Step over to next source line.
 [next-instruction](#next-instruction) | Single step a single cpu instruction, skipping function calls.
-[rebuild](#rebuild) | Rebuild the target executable and restarts it. It does not work if the executable was not built by delve.
+[rebuild](#rebuild) | Rebuild the target executable and restart it.
 [restart](#restart) | Restart process.
 [rev](#rev) | Reverses the execution of the target program for the command specified.
 [rewind](#rewind) | Run backwards until breakpoint or start of recorded history.
@@ -600,7 +600,11 @@ The optional format argument is a format specifier, like the ones used by the fm
 Aliases: p
 
 ## rebuild
-Rebuild the target executable and restarts it. It does not work if the executable was not built by delve.
+Rebuild the target executable and restart it.
+
+	rebuild [-trimpath]
+
+The target must have been built by Delve. Use -trimpath to apply Go's path trimming to this rebuild only. This option is unavailable when replaying a recording.
 
 
 ## regs
