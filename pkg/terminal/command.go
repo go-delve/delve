@@ -2105,7 +2105,9 @@ func edit(t *Term, ctx callContext, args string) error {
 	case "hx":
 		return runEditor(fmt.Sprintf("%s:%d", file, lineno))
 	case "vi", "vim", "nvim":
-		return runEditor(fmt.Sprintf("+%d", lineno), file)
+		// "--" stops option parsing, so a file name that starts with "-" or "+"
+		// is not interpreted as an option or an ex command.
+		return runEditor(fmt.Sprintf("+%d", lineno), "--", file)
 	default:
 		return runEditor(fmt.Sprintf("+%d", lineno), file)
 	}
