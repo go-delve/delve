@@ -673,6 +673,13 @@ func TestIssue3591_CoreModMapFrameSP(t *testing.T) {
 		fn := stack[i].Current.Fn
 		if fn != nil && fn.Name == "main.mod_map" {
 			modMap = &stack[i]
+			var caller string
+			if i+1 < len(stack) && stack[i+1].Call.Fn != nil {
+				caller = stack[i+1].Call.Fn.Name
+			}
+			if caller != "main.main" {
+				t.Errorf("caller of main.mod_map = %q, want main.main", caller)
+			}
 			break
 		}
 	}

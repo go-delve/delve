@@ -20,6 +20,7 @@ type Arch struct {
 	breakInstrMovesPC        bool
 	derefTLS                 bool
 	usesLR                   bool // architecture uses a link register, also called RA on some architectures
+	useSigpanicLR            bool // recover a frameless function's LR from runtime.sigpanic's CFA
 	PCRegNum                 uint64
 	SPRegNum                 uint64
 	BPRegNum                 uint64
