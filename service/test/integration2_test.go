@@ -174,6 +174,7 @@ func TestAttachExecutablePath(t *testing.T) {
 				for scanner.Scan() {
 					output <- scanner.Text()
 				}
+				_ = scanner.Err()
 			}()
 			checkOutput := func(input string) {
 				t.Helper()

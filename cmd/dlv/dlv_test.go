@@ -101,6 +101,19 @@ func parseListenAddr(t *testing.T, text string) string {
 	return ""
 }
 
+func readListenAddrAndDrain(t *testing.T, stdout io.Reader) string {
+	scanOut := bufio.NewScanner(stdout)
+	scanOut.Scan()
+	listenAddr := parseListenAddr(t, scanOut.Text())
+	go func() {
+		for scanOut.Scan() {
+			// drain stdout
+		}
+		_ = scanOut.Err()
+	}()
+	return listenAddr
+}
+
 func TestBuild(t *testing.T) {
 	t.Parallel()
 
@@ -121,14 +134,7 @@ func TestBuild(t *testing.T) {
 
 	assertNoError(cmd.Start(), t, "dlv debug")
 
-	scanOut := bufio.NewScanner(stdout)
-	scanOut.Scan()
-	listenAddr := parseListenAddr(t, scanOut.Text())
-	go func() {
-		for scanOut.Scan() {
-			// drain stdout
-		}
-	}()
+	listenAddr := readListenAddrAndDrain(t, stdout)
 
 	scan := bufio.NewScanner(stderr)
 	// wait for the debugger to start
@@ -139,6 +145,7 @@ func TestBuild(t *testing.T) {
 			break
 		}
 	}
+	_ = scan.Err()
 	go func() {
 		for scan.Scan() {
 			t.Log(scan.Text())
@@ -266,14 +273,7 @@ func TestUnattendedBreakpoint(t *testing.T) {
 
 	assertNoError(cmd.Start(), t, "start headless instance")
 
-	scanOut := bufio.NewScanner(stdout)
-	scanOut.Scan()
-	listenAddr := parseListenAddr(t, scanOut.Text())
-	go func() {
-		for scanOut.Scan() {
-			// drain stdout
-		}
-	}()
+	listenAddr := readListenAddrAndDrain(t, stdout)
 
 	scan := bufio.NewScanner(stderr)
 	for scan.Scan() {
@@ -282,6 +282,7 @@ func TestUnattendedBreakpoint(t *testing.T) {
 			break
 		}
 	}
+	_ = scan.Err()
 
 	// and detach from and kill the headless instance
 	client := rpc2.NewClient(listenAddr)
@@ -316,6 +317,7 @@ func TestContinue(t *testing.T) {
 			break
 		}
 	}
+	_ = scan.Err()
 
 	// and detach from and kill the headless instance
 	client := rpc2.NewClient(listenAddr)
@@ -349,6 +351,7 @@ func TestRedirect(t *testing.T) {
 			break
 		}
 	}
+	_ = scan.Err()
 
 	// and detach from and kill the headless instance
 	client := rpc2.NewClient(listenAddr)
@@ -519,6 +522,16 @@ func TestTypecheckRPC(t *testing.T) {
 	}
 }
 
+func logStderr(t *testing.T, stderr io.Reader) {
+	scanErr := bufio.NewScanner(stderr)
+	go func() {
+		for scanErr.Scan() {
+			t.Log(scanErr.Text())
+		}
+		_ = scanErr.Err()
+	}()
+}
+
 // TestDAPCmd verifies that a dap server can be started and shut down.
 func TestDAPCmd(t *testing.T) {
 	t.Parallel()
@@ -536,7 +549,7 @@ func TestDAPCmd(t *testing.T) {
 	assertNoError(cmd.Start(), t, "start dap instance")
 
 	scanOut := bufio.NewScanner(stdout)
-	scanErr := bufio.NewScanner(stderr)
+	logStderr(t, stderr)
 	// Wait for the debug server to start
 	scanOut.Scan()
 	if !strings.Contains(scanOut.Text(), "DAP server listening at: ") {
@@ -544,11 +557,6 @@ func TestDAPCmd(t *testing.T) {
 		t.Fatalf("Unexpected stdout: %q", scanOut.Text())
 	}
 	listenAddr := parseListenAddr(t, scanOut.Text())
-	go func() {
-		for scanErr.Scan() {
-			t.Log(scanErr.Text())
-		}
-	}()
 
 	// Connect a client and request shutdown.
 	client := daptest.NewClient(listenAddr)
@@ -600,17 +608,12 @@ func TestRemoteDAPClient(t *testing.T) {
 	assertNoError(cmd.Start(), t, "start headless instance")
 
 	scanOut := bufio.NewScanner(stdout)
-	scanErr := bufio.NewScanner(stderr)
+	logStderr(t, stderr)
 	// Wait for the debug server to start
 	scanOut.Scan()
 	firstLine := scanOut.Text()
 	t.Log(firstLine)
 	listenAddr := parseListenAddr(t, firstLine)
-	go func() { // Capture logging
-		for scanErr.Scan() {
-			t.Log(scanErr.Text())
-		}
-	}()
 
 	client := newDAPRemoteClient(t, listenAddr, false, false)
 	client.ContinueRequest(1)
@@ -662,17 +665,12 @@ func TestRemoteDAPClientMulti(t *testing.T) {
 	assertNoError(cmd.Start(), t, "start headless instance")
 
 	scanOut := bufio.NewScanner(stdout)
-	scanErr := bufio.NewScanner(stderr)
+	logStderr(t, stderr)
 	// Wait for the debug server to start
 	scanOut.Scan()
 	firstLine := scanOut.Text()
 	t.Log(firstLine)
 	listenAddr := parseListenAddr(t, firstLine)
-	go func() { // Capture logging
-		for scanErr.Scan() {
-			t.Log(scanErr.Text())
-		}
-	}()
 
 	// Client 0 connects but with the wrong attach request
 	dapclient0 := daptest.NewClient(listenAddr)
@@ -753,6 +751,7 @@ func TestRemoteDAPClientAfterContinue(t *testing.T) {
 				t.Log(text)
 			}
 		}
+		_ = scanErr.Err()
 	}()
 
 	c := newDAPRemoteClient(t, listenAddr, false, true)
@@ -936,6 +935,7 @@ func TestTraceDirRecursion(t *testing.T) {
 			outputtext.WriteString("\n")
 		}
 	}
+	_ = scan.Err()
 	output := []byte(outputtext.String())
 
 	if !bytes.Contains(output, expected) {
@@ -1973,6 +1973,7 @@ func TestUnixDomainSocket(t *testing.T) {
 			t.Log(scan.Text())
 			// keep pipe empty
 		}
+		_ = scan.Err()
 	}()
 
 	conn, err := net.Dial("unix", listenPath)
