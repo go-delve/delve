@@ -53,6 +53,7 @@ func attachErrorMessageLinux(pid int, err error) error {
 					}
 				}
 			}
+			_ = scan.Err()
 		}
 	}
 	return fallbackerr

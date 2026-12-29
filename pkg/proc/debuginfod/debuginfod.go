@@ -48,6 +48,7 @@ func execFind(ctx context.Context, notify func(string), args ...string) (string,
 					notify(string(s.Text()))
 				}
 			}
+			_ = s.Err()
 		}()
 	}
 	out, err := cmd.Output() // ignore stderr
