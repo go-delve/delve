@@ -3293,6 +3293,9 @@ func (c *Commands) parseBreakpointAttrs(t *Term, ctx callContext, r io.Reader) e
 	ctx.Breakpoint.Goroutine = false
 	ctx.Breakpoint.Stacktrace = 0
 	ctx.Breakpoint.Variables = ctx.Breakpoint.Variables[:0]
+	ctx.Breakpoint.LoadArgs = nil
+	ctx.Breakpoint.LoadLocals = nil
+	ctx.Breakpoint.CustomCommands = nil
 	ctx.Breakpoint.Cond = ""
 	ctx.Breakpoint.HitCond = ""
 
