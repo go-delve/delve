@@ -1412,6 +1412,21 @@ func TestBreakpointEditing(t *testing.T) {
 			"cond -hitcount % 2",
 			"cond -hitcount = 2",
 			&api.Breakpoint{HitCond: "= 2"}},
+		{ // remove args
+			&api.Breakpoint{LoadArgs: &ShortLoadConfig, Goroutine: true},
+			"goroutine\nargs",
+			"goroutine",
+			&api.Breakpoint{Goroutine: true}},
+		{ // remove locals
+			&api.Breakpoint{LoadLocals: &ShortLoadConfig, Goroutine: true},
+			"goroutine\nlocals",
+			"goroutine",
+			&api.Breakpoint{Goroutine: true}},
+		{ // remove custom starlark command
+			&api.Breakpoint{CustomCommands: []string{"custom"}, Goroutine: true},
+			"goroutine\ncustom",
+			"goroutine",
+			&api.Breakpoint{Goroutine: true}},
 	}
 
 	for _, tc := range testCases {
