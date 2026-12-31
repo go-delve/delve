@@ -226,7 +226,7 @@ func New(config *Config, processArgs []string) (*Debugger, error) {
 		var err error
 		d.target, err = d.Launch(d.processArgs, d.config.WorkingDir)
 		if err != nil {
-			if !errors.Is(err, &proc.ErrUnsupportedArch{}) {
+			if !errors.As(err, new(*proc.ErrUnsupportedArch)) {
 				err = go11DecodeErrorCheck(err)
 				err = noDebugErrorWarning(err)
 				err = fmt.Errorf("could not launch process: %s", err)

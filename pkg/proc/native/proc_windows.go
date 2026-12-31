@@ -406,10 +406,12 @@ func (procgrp *processGroup) waitForDebugEvent(flags waitForDebugEventFlags) (th
 				if err != nil {
 					return 0, err
 				}
-				tgt, err := procgrp.add(dbp, dbp.pid, dbp.memthread, exe, proc.StopLaunched, getCmdLine(dbp.os.hProcess))
+				cmdline := getCmdLine(dbp.os.hProcess)
+				tgt, err := procgrp.add(dbp, dbp.pid, dbp.memthread, exe, proc.StopLaunched, cmdline)
 				if err != nil {
-					// TODO: Handle proc.ErrBadBinaryInfo
-					return 0, err
+					// Log the error but don't return it. This allows the client to
+					// continue debugging the parent process.
+					logflags.DebuggerLogger().Warnf("Child target %d %q cannot be debugged: %v", dbp.pid, cmdline, err)
 				}
 				if tgt == nil {
 					continue

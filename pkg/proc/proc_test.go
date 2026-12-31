@@ -2132,10 +2132,8 @@ func TestBuildFixtureGoExperiment(t *testing.T) {
 }
 
 func TestUnsupportedArch(t *testing.T) {
-	ver, _ := goversion.Parse(runtime.Version())
-	if ver.Major < 0 || !ver.AfterOrEqual(goversion.GoVersion{Major: 1, Minor: 6, Rev: -1}) || ver.AfterOrEqual(goversion.GoVersion{Major: 1, Minor: 7, Rev: -1}) {
-		// cross compile (with -N?) works only on select versions of go
-		return
+	if runtime.GOARCH != "amd64" || runtime.GOOS == "darwin" {
+		t.Skip("needs a system that can execute 386 binaries but where delve can not debug them")
 	}
 
 	fixturesDir := protest.FindFixturesDir()
