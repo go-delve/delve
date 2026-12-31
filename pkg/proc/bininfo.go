@@ -148,23 +148,26 @@ var (
 )
 
 var (
-	supportedLinuxArch = map[elf.Machine]bool{
-		elf.EM_X86_64:    true,
-		elf.EM_AARCH64:   true,
-		elf.EM_386:       true,
-		elf.EM_PPC64:     true,
-		elf.EM_RISCV:     true,
-		elf.EM_LOONGARCH: true,
+	// The supported*Arch maps associate the machine types of executable files
+	// that Delve supports with the corresponding GOARCH.
+
+	supportedLinuxArch = map[elf.Machine]string{
+		elf.EM_X86_64:    "amd64",
+		elf.EM_AARCH64:   "arm64",
+		elf.EM_386:       "386",
+		elf.EM_PPC64:     "ppc64le",
+		elf.EM_RISCV:     "riscv64",
+		elf.EM_LOONGARCH: "loong64",
 	}
 
-	supportedWindowsArch = map[_PEMachine]bool{
-		_IMAGE_FILE_MACHINE_AMD64: true,
-		_IMAGE_FILE_MACHINE_ARM64: true,
+	supportedWindowsArch = map[_PEMachine]string{
+		_IMAGE_FILE_MACHINE_AMD64: "amd64",
+		_IMAGE_FILE_MACHINE_ARM64: "arm64",
 	}
 
-	supportedDarwinArch = map[macho.Cpu]bool{
-		macho.CpuAmd64: true,
-		macho.CpuArm64: true,
+	supportedDarwinArch = map[macho.Cpu]string{
+		macho.CpuAmd64: "amd64",
+		macho.CpuArm64: "arm64",
 	}
 )
 
@@ -494,42 +497,17 @@ type cpuArch interface {
 	String() string
 }
 
-// ErrUnsupportedArch is returned when attempting to debug a binary compiled for an unsupported architecture.
+// ErrUnsupportedArch is returned when attempting to debug a binary compiled
+// for an architecture that is either unsupported or different from the
+// architecture of the target process.
 type ErrUnsupportedArch struct {
 	os      string
 	cpuArch cpuArch
+	goarch  string // the only architecture that would have been accepted
 }
 
 func (e *ErrUnsupportedArch) Error() string {
-	var supportArchs []cpuArch
-	switch e.os {
-	case "linux":
-		for linuxArch := range supportedLinuxArch {
-			supportArchs = append(supportArchs, linuxArch)
-		}
-	case "windows":
-		for windowArch := range supportedWindowsArch {
-			supportArchs = append(supportArchs, windowArch)
-		}
-	case "darwin":
-		for darwinArch := range supportedDarwinArch {
-			supportArchs = append(supportArchs, darwinArch)
-		}
-	}
-
-	var errStr strings.Builder
-	errStr.WriteString("unsupported architecture of " + e.os + "/" + e.cpuArch.String())
-	errStr.WriteString(" - only")
-	for _, arch := range supportArchs {
-		errStr.WriteString(" " + e.os + "/" + arch.String() + " ")
-	}
-	if len(supportArchs) == 1 {
-		errStr.WriteString("is supported")
-	} else {
-		errStr.WriteString("are supported")
-	}
-
-	return errStr.String()
+	return fmt.Sprintf("unsupported architecture of %s/%s - only %s/%s is supported", e.os, e.cpuArch, e.os, e.goarch)
 }
 
 type compileUnit struct {
@@ -980,16 +958,41 @@ func (bi *BinaryInfo) LoadBinaryInfo(path string, entryPoint uint64, debugInfoDi
 	return bi.AddImage(path, entryPoint)
 }
 
+// loadBinaryInfo opens the image file and loads its debug info.
+// Failing to open the file, or opening a file that Delve can not debug, is
+// always an error. Failing to load debug info for an executable file that isn't
+// a Go program is not: it could load a Go shared object later, via dlopen. In
+// that case a warning is logged and the error is only saved to image.loadErr.
 func loadBinaryInfo(bi *BinaryInfo, image *Image, path string, entryPoint uint64) error {
+	var err error
 	switch bi.GOOS {
 	case "linux", "freebsd":
-		return loadBinaryInfoElf(bi, image, path, entryPoint)
+		exe, openErr := openImageElf(bi, image, path, entryPoint)
+		if openErr != nil {
+			return openErr
+		}
+		err = loadBinaryInfoElf(bi, image, path, exe)
 	case "windows":
-		return loadBinaryInfoPE(bi, image, path, entryPoint)
+		exe, openErr := openImagePE(bi, image, path, entryPoint)
+		if openErr != nil {
+			return openErr
+		}
+		err = loadBinaryInfoPE(bi, image, exe, entryPoint)
 	case "darwin":
-		return loadBinaryInfoMacho(bi, image, path, entryPoint)
+		exe, openErr := openImageMacho(bi, image, path, entryPoint)
+		if openErr != nil {
+			return openErr
+		}
+		err = loadBinaryInfoMacho(bi, image, path, exe)
+	default:
+		return errors.New("unsupported operating system")
 	}
-	return errors.New("unsupported operating system")
+	if err != nil && image.index == 0 && !image.IsGo {
+		image.loadErr = err
+		bi.logger.Warnf("Initial binary is not a Go binary: %v", err)
+		return nil
+	}
+	return err
 }
 
 // GStructOffset returns the offset of the G
@@ -1226,15 +1229,10 @@ func (bi *BinaryInfo) AddImage(path string, addr uint64) error {
 	// add Image regardless of error so that we don't attempt to re-add it every time we stop
 	image.index = len(bi.Images)
 	bi.Images = append(bi.Images, image)
-	err := loadBinaryInfo(bi, image, path, addr)
-	if err != nil {
-		bi.Images[len(bi.Images)-1].loadErr = err
-	}
-	bi.macOSDebugFrameBugWorkaround()
-
-	// Detect trimpath and buildmode=c-shared
+	// Detect Go binaries, trimpath and buildmode=c-shared
 	binfo, _ := buildinfo.ReadFile(path)
 	if binfo != nil {
+		image.IsGo = true
 		for _, s := range binfo.Settings {
 			switch {
 			case s.Key == "-trimpath" && s.Value == "true":
@@ -1244,6 +1242,13 @@ func (bi *BinaryInfo) AddImage(path string, addr uint64) error {
 			}
 		}
 	}
+
+	err := loadBinaryInfo(bi, image, path, addr)
+	if err != nil {
+		bi.Images[len(bi.Images)-1].loadErr = err
+	}
+	bi.macOSDebugFrameBugWorkaround()
+
 	bi.updateGoImageIndex(image)
 
 	return err
@@ -1272,7 +1277,7 @@ func (bi *BinaryInfo) LoadImageBinaryInfoAgain(n int) error {
 	}
 	bi.macOSDebugFrameBugWorkaround()
 	bi.updateGoImageIndex(image)
-	return err
+	return image.loadErr
 }
 
 // moduleDataToImage finds the image corresponding to the given module data object.
@@ -1826,27 +1831,28 @@ func (bi *BinaryInfo) openSeparateDebugInfo(image *Image, exe *elf.File, debugIn
 		return nil, nil, fmt.Errorf("can't open separate debug file %q: %v", debugFilePath, err.Error())
 	}
 
-	if !supportedLinuxArch[elfFile.Machine] {
+	if supportedLinuxArch[elfFile.Machine] != bi.Arch.Name {
 		sepFile.Close()
-		return nil, nil, fmt.Errorf("can't open separate debug file %q: %v", debugFilePath, &ErrUnsupportedArch{os: "linux", cpuArch: elfFile.Machine})
+		return nil, nil, fmt.Errorf("can't open separate debug file %q: %v", debugFilePath, &ErrUnsupportedArch{os: "linux", cpuArch: elfFile.Machine, goarch: bi.Arch.Name})
 	}
 
 	return sepFile, elfFile, nil
 }
 
-// loadBinaryInfoElf specifically loads information from an ELF binary.
-func loadBinaryInfoElf(bi *BinaryInfo, image *Image, path string, addr uint64) error {
+// openImageElf opens an ELF binary, checks that its architecture is supported
+// and determines its base address.
+func openImageElf(bi *BinaryInfo, image *Image, path string, addr uint64) (*elf.File, error) {
 	exe, err := os.OpenFile(path, 0, os.ModePerm)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	image.closer = exe
 	elfFile, err := elf.NewFile(exe)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if !supportedLinuxArch[elfFile.Machine] {
-		return &ErrUnsupportedArch{os: "linux", cpuArch: elfFile.Machine}
+	if supportedLinuxArch[elfFile.Machine] != bi.Arch.Name {
+		return nil, &ErrUnsupportedArch{os: "linux", cpuArch: elfFile.Machine, goarch: bi.Arch.Name}
 	}
 
 	if image.index == 0 {
@@ -1858,7 +1864,7 @@ func loadBinaryInfoElf(bi *BinaryInfo, image *Image, path string, addr uint64) e
 		if addr != 0 {
 			image.StaticBase = addr - elfFile.Entry
 		} else if elfFile.Type == elf.ET_DYN {
-			return ErrCouldNotDetermineRelocation
+			return nil, ErrCouldNotDetermineRelocation
 		}
 		if dynsec := elfFile.Section(".dynamic"); dynsec != nil {
 			bi.ElfDynamicSection.Addr = dynsec.Addr + image.StaticBase
@@ -1868,11 +1874,16 @@ func loadBinaryInfoElf(bi *BinaryInfo, image *Image, path string, addr uint64) e
 		image.StaticBase = addr
 	}
 
+	return elfFile, nil
+}
+
+// loadBinaryInfoElf specifically loads information from an ELF binary.
+func loadBinaryInfoElf(bi *BinaryInfo, image *Image, path string, elfFile *elf.File) error {
 	dwarfFile := elfFile
 
 	bi.loadBuildID(image, elfFile)
 	var debugInfoBytes []byte
-	var dwerr error
+	var err, dwerr error
 	image.dwarf, dwerr = elfFile.DWARF()
 	if dwerr != nil {
 		var sepFile *os.File
@@ -2223,17 +2234,35 @@ func getSymbol(image *Image, logger logflags.Logger, exe *elf.File, name string)
 
 const _IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE = 0x0040
 
-// loadBinaryInfoPE specifically loads information from a PE binary.
-func loadBinaryInfoPE(bi *BinaryInfo, image *Image, path string, entryPoint uint64) error {
+// openImagePE opens a PE binary, checks that its architecture is supported and
+// determines its base address.
+func openImagePE(bi *BinaryInfo, image *Image, path string, entryPoint uint64) (*pe.File, error) {
 	peFile, closer, err := openExecutablePathPE(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	image.closer = closer
 	cpuArch := _PEMachine(peFile.Machine)
-	if !supportedWindowsArch[cpuArch] {
-		return &ErrUnsupportedArch{os: "windows", cpuArch: cpuArch}
+	if supportedWindowsArch[cpuArch] != bi.Arch.Name {
+		return nil, &ErrUnsupportedArch{os: "windows", cpuArch: cpuArch, goarch: bi.Arch.Name}
 	}
+	opth, ok := peFile.OptionalHeader.(*pe.OptionalHeader64)
+	if !ok {
+		return nil, errors.New("malformed PE file: no 64-bit optional header")
+	}
+	if entryPoint != 0 {
+		image.StaticBase = entryPoint - opth.ImageBase
+	} else {
+		if opth.DllCharacteristics&_IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE != 0 {
+			return nil, ErrCouldNotDetermineRelocation
+		}
+	}
+	return peFile, nil
+}
+
+// loadBinaryInfoPE specifically loads information from a PE binary.
+func loadBinaryInfoPE(bi *BinaryInfo, image *Image, peFile *pe.File, entryPoint uint64) error {
+	var err error
 	image.dwarf, err = peFile.DWARF()
 	if err != nil {
 		return err
@@ -2241,14 +2270,6 @@ func loadBinaryInfoPE(bi *BinaryInfo, image *Image, path string, entryPoint uint
 	debugInfoBytes, err := godwarf.GetDebugSectionPE(peFile, "info")
 	if err != nil {
 		return err
-	}
-	opth := peFile.OptionalHeader.(*pe.OptionalHeader64)
-	if entryPoint != 0 {
-		image.StaticBase = entryPoint - opth.ImageBase
-	} else {
-		if opth.DllCharacteristics&_IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE != 0 {
-			return ErrCouldNotDetermineRelocation
-		}
 	}
 
 	image.dwarfReader = image.dwarf.Reader()
@@ -2355,11 +2376,12 @@ func (bi *BinaryInfo) parseDebugFramePE(image *Image, exe *pe.File, debugInfoByt
 
 // MACH-O ////////////////////////////////////////////////////////////
 
-// loadBinaryInfoMacho specifically loads information from a Mach-O binary.
-func loadBinaryInfoMacho(bi *BinaryInfo, image *Image, path string, entryPoint uint64) error {
+// openImageMacho opens a Mach-O binary, checks that its architecture is
+// supported and determines its base address.
+func openImageMacho(bi *BinaryInfo, image *Image, path string, entryPoint uint64) (*macho.File, error) {
 	exe, err := macho.Open(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	if entryPoint != 0 {
@@ -2377,9 +2399,14 @@ func loadBinaryInfoMacho(bi *BinaryInfo, image *Image, path string, entryPoint u
 	}
 
 	image.closer = exe
-	if !supportedDarwinArch[exe.Cpu] {
-		return &ErrUnsupportedArch{os: "darwin", cpuArch: exe.Cpu}
+	if supportedDarwinArch[exe.Cpu] != bi.Arch.Name {
+		return nil, &ErrUnsupportedArch{os: "darwin", cpuArch: exe.Cpu, goarch: bi.Arch.Name}
 	}
+	return exe, nil
+}
+
+// loadBinaryInfoMacho specifically loads information from a Mach-O binary.
+func loadBinaryInfoMacho(bi *BinaryInfo, image *Image, path string, exe *macho.File) error {
 	var dwerr error
 	macOSShortSectionNamesWorkaround(exe)
 	// Go's Darwin linker can put all DWARF in an adjacent dSYM bundle.
